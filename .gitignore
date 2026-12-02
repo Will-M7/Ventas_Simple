@@ -1,29 +1,46 @@
-# Node & Docker
-backend/node_modules/
-backend/dist/
-backend/uploads/*
-!backend/uploads/.gitkeep
-!backend/uploads/products/
-backend/uploads/products/*
-!backend/uploads/products/.gitkeep
-backend/data/*
-!backend/data/.gitkeep
-backend/backups/
-backend/.env
+# Secretos: solo se versionan plantillas sin valores reales.
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+!**/*.env.example
 
-# Android & Gradle
-.gradle/
+# Dependencias y salidas de compilacion / pruebas
+**/node_modules/
+**/dist/
+**/.next/
+**/out/
+**/build/
+**/.gradle/
+**/.kotlin/
+**/coverage/
+**/.test-data/
+**/test-results/
+**/playwright-report/
+*.tsbuildinfo
+
+# Archivos operativos locales
+backend-ts/uploads/*
+!backend-ts/uploads/.gitkeep
+web-storefront/test-results/
+web-storefront/playwright-report/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.dump
+*.backup
+backups/
+
+# IDE, herramientas y sistema
 .idea/
-build/
-*/build/
+.serena/
+.agents/
+.codex/
+.aws/
+.DS_Store
+*.iml
 *.apk
 *.aab
-
-# Sistema
-.DS_Store
-*.log
-
-# Entornos de desarrollo aislados (no usar data real)
-backend/data-dev/
-backend/uploads-dev/
-backend/backups-dev/
+**/local.properties

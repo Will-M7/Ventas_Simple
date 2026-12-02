@@ -1,16 +1,26 @@
 [Unit]
-Description=Sistematienda local API
-After=network.target
+Description=ERP Retail v2 API TypeScript/PostgreSQL
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
 User=tienda
+Group=tienda
 UMask=0027
-WorkingDirectory=/opt/sistematienda/backend
-EnvironmentFile=/opt/sistematienda/backend/.env
-ExecStart=/usr/bin/node /opt/sistematienda/backend/dist/server.js
+WorkingDirectory=/opt/sistematienda/backend-ts
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/retail-erp/backend.env
+ExecStart=/usr/bin/node /opt/sistematienda/backend-ts/dist/src/server.js
 Restart=on-failure
-RestartSec=3
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/retail-erp/uploads
 
 [Install]
 WantedBy=multi-user.target

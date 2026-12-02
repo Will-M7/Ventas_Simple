@@ -1,50 +1,94 @@
 package com.example.sistema_tienda
 
-import com.example.sistema_tienda.domain.model.*
-import com.example.sistema_tienda.data.remote.ServerAddress
+import com.example.sistema_tienda.erp.*
 import com.google.gson.Gson
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.UUID
+
+class MemoryLocal : LocalStore {
+    val values = mutableMapOf<String, String>()
+    var failWrites = false
+    @Synchronized override fun read(key: String) = values[key]
+    @Synchronized override fun write(key: String, value: String?) {
+        check(!failWrites) { "Disk full" }
+        if (value == null) values.remove(key) else values[key] = value
+    }
+}
 
 class SaleDraftTest {
-    private val product = Product(1, "TEST", "Producto", 0.10, 0.20, 2)
-    @Test fun quantityAndStockStaySeparate() {
+    private val product = Product("11111111-1111-4111-8111-111111111111", "TEST", "Producto", is_configured = true, sale_price_cents = 20L, stock = 2)
+    private val scope = DraftScope("http://localhost:3001/", UUID.randomUUID().toString(), UUID.randomUUID().toString())
+    @Test fun quantityStockAndCentsStaySeparate() {
         val first = SaleDraft().add(product)
         val second = first.add(product)
         assertEquals(2, second.cart.single().quantity)
         assertEquals(2, second.cart.single().product.stock)
         assertEquals(second, second.add(product))
-        assertEquals(1, second.decrease(1).cart.single().quantity)
-        assertTrue(second.decrease(1).decrease(1).cart.isEmpty())
-        assertEquals(0.4, second.total, 0.0)
+        assertEquals(1, second.decrease(product.id).cart.single().quantity)
+        assertEquals(40L, second.totalCents)
     }
-    @Test fun uncertainSaleLocksCartAndReusesItsId() {
-        val original = SaleDraft().add(product)
-        val pending = original.begin { "11111111-1111-4111-8111-111111111111" }
-        assertEquals(pending, pending.add(product))
-        assertEquals(pending, pending.decrease(1))
-        val retried = pending.failed(false).begin { error("Must reuse ID") }
-        assertEquals(pending.pending!!.operationId, retried.pending!!.operationId)
-        assertEquals(original.cart, retried.cart)
-        assertEquals(retried, retried.confirmed("other-operation"))
-        assertTrue(retried.confirmed(retried.pending!!.operationId).cart.isEmpty())
+    @Test fun uncertainSaleLocksEverythingAndReusesEntirePayload() {
+        val draft = SaleDraft().add(product).begin(PaymentMethod.MIXTO, "44444444-4444-4444-8444-444444444444", 10L)
+        assertFalse(draft.editable)
+        assertEquals(draft, draft.add(product))
+        assertEquals(draft, draft.decrease(product.id))
+        assertEquals(draft, draft.begin(PaymentMethod.TARJETA, null, null) { error("Must reuse UUID") })
+        val restored = Gson().fromJson(Gson().toJson(draft), SaleDraft::class.java).validated()
+        assertEquals(draft, restored)
     }
-    @Test fun pendingSaleSurvivesSerializationAndDefinitiveFailureAllowsEditing() {
-        val pending = SaleDraft().add(product).begin { "11111111-1111-4111-8111-111111111111" }
-        val restored = Gson().fromJson(Gson().toJson(pending), SaleDraft::class.java).validated()
-        assertEquals(pending, restored)
-        assertEquals(pending.pending!!.operationId, restored.begin { error("Must reuse ID") }.pending!!.operationId)
-        val edited = restored.failed(true).add(product)
-        assertNull(edited.pending)
-        assertEquals(2, edited.cart.single().quantity)
+    @Test fun uuidAndImmutablePayloadPersistBeforeSendingAndSurviveRecreation() {
+        val local = MemoryLocal()
+        val vm = SaleViewModel(DraftStore(local), scope)
+        vm.update(SaleDraft().add(product))
+        val pending = vm.begin(PaymentMethod.TRANSFERENCIA, null, null)
+        UUID.fromString(pending.operationId)
+        val recovered = SaleViewModel(DraftStore(local), scope)
+        assertEquals(pending, recovered.draft.pending)
+        assertTrue(local.values.values.single().contains(pending.operationId))
+        assertEquals(pending, recovered.begin(PaymentMethod.EFECTIVO, null, null))
     }
-    @Test fun serverAddressSupportsLegacyHostHttpsAndCustomPort() {
-        assertEquals("http://192.168.1.22:3000/", ServerAddress.normalize("192.168.1.22"))
-        assertEquals("https://tienda.ejemplo.com/", ServerAddress.normalize("https://tienda.ejemplo.com/"))
-        assertEquals("http://192.168.1.22:8080/", ServerAddress.normalize("http://192.168.1.22:8080/"))
-        assertEquals("https://tienda.ejemplo.com/api/", ServerAddress.api("https://tienda.ejemplo.com/").toString())
-        for (value in listOf("", "ftp://example.com/", "http://user:password@example.com/", "http://example.com/?token=x")) {
-            assertThrows(IllegalArgumentException::class.java) { ServerAddress.normalize(value) }
+    @Test fun persistenceIsIsolatedByServerUserAndStore() {
+        val local = MemoryLocal(); val store = DraftStore(local)
+        val draft = SaleDraft().add(product).begin(PaymentMethod.TARJETA, null, null)
+        store.save(scope, draft)
+        assertEquals(draft, DraftStore(local).load(scope))
+        for (other in listOf(scope.copy(serverUrl = "https://other/"), scope.copy(userId = UUID.randomUUID().toString()), scope.copy(storeId = UUID.randomUUID().toString()))) {
+            assertEquals(SaleDraft(), store.load(other))
+            store.save(other, SaleDraft())
         }
+        assertEquals(draft, store.load(scope))
+    }
+    @Test fun persistenceFailureDoesNotExposeAnUnpersistedPendingSale() {
+        val local = MemoryLocal(); val vm = SaleViewModel(DraftStore(local), scope)
+        vm.update(SaleDraft().add(product)); local.failWrites = true
+        assertThrows(IllegalStateException::class.java) { vm.begin(PaymentMethod.YAPE_PLIN, null, null) }
+        assertNull(vm.draft.pending)
+    }
+    @Test fun mixedCashRequiresValidComponentAndCashSession() {
+        val draft = SaleDraft().add(product)
+        for (amount in listOf(null, -1L, 21L)) assertThrows(IllegalArgumentException::class.java) { draft.begin(PaymentMethod.MIXTO, "44444444-4444-4444-8444-444444444444", amount) }
+        assertThrows(IllegalArgumentException::class.java) { draft.begin(PaymentMethod.EFECTIVO, null, null) }
+        assertNotNull(draft.begin(PaymentMethod.MIXTO, "44444444-4444-4444-8444-444444444444", 0L).pending)
+        assertNotNull(draft.begin(PaymentMethod.MIXTO, "44444444-4444-4444-8444-444444444444", 20L).pending)
+    }
+    @Test fun unconfiguredInactiveAndEmptyProductsCannotEnterCart() {
+        for (p in listOf(product.copy(is_configured = false), product.copy(stock = 0), product.copy(is_active = false), product.copy(sale_price_cents = null))) assertTrue(SaleDraft().add(p).cart.isEmpty())
+    }
+    @Test fun overflowFailsWithoutUpdatingPersistedCart() {
+        val p = product.copy(sale_price_cents = Long.MAX_VALUE)
+        val first = SaleDraft().add(p)
+        assertThrows(ArithmeticException::class.java) { first.add(p) }
+        assertEquals(Long.MAX_VALUE, first.totalCents)
+    }
+    @Test fun corruptedDraftFailsClosed() {
+        val local = MemoryLocal(); local.values[scope.key()] = "{broken"
+        assertThrows(IllegalStateException::class.java) { DraftStore(local).load(scope) }
+    }
+    @Test fun operationPayloadHasOnlyServerSupportedSaleFields() {
+        val draft = SaleDraft().add(product).begin(PaymentMethod.YAPE_PLIN, null, null)
+        val body = com.google.gson.JsonParser.parseString(draft.pending!!.payload).asJsonObject
+        assertEquals(setOf("operation_id", "payment_method", "items"), body.keySet())
+        assertEquals(setOf("product_id", "quantity"), body.getAsJsonArray("items")[0].asJsonObject.keySet())
     }
 }

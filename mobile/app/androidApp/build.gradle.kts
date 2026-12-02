@@ -12,6 +12,7 @@ kotlin {
 }
 dependencies {
     testImplementation(libs.junit)
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation(project(":app:shared"))
 
     implementation(libs.androidx.activity.compose)
@@ -35,6 +36,7 @@ dependencies {
 }
 
 android {
+    sourceSets.getByName("main").kotlin.directories.add("../erp/src/main/kotlin")
     namespace = "com.example.sistema_tienda"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 

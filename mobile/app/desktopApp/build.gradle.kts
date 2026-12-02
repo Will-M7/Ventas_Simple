@@ -7,6 +7,7 @@ plugins {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(project(":app:shared"))
 
     implementation(compose.desktop.currentOs)
@@ -28,3 +29,5 @@ compose.desktop {
         }
     }
 }
+
+kotlin.sourceSets.getByName("main").kotlin.srcDir("../erp/src/main/kotlin")
