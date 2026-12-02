@@ -1,0 +1,5 @@
+{
+  "migrations/0001_init_erp_v2.sql": "2d9f4122976847aef9d429d0732cd7e3129b0ea8c5ceddccf1eba5612847d453",
+  "migrations/0002_operational_indexes.sql": "5c5743c523c0096d9e264fe942818aa8ef4540572d5b40db3ce7140ca250ba9d",
+  "migrations/0003_web_orders_lifecycle.sql": "9fecda5512f81c992139bf3b5cf7eac033b41bbee96c99915fc6ba33d7f2cb8f"
+}
