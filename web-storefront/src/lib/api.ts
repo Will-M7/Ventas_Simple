@@ -92,8 +92,18 @@ export const api = {
       undefined,
       signal,
     ),
-  createOrder: (id: string, body: OrderBody) =>
-    request(`stores/${segment(id)}/orders`, orderSchema, body),
+  createOrder: async (id: string, body: OrderBody) => {
+    const order = await request(
+      `stores/${segment(id)}/orders`,
+      orderSchema,
+      body,
+    );
+    if (order.store.id !== id)
+      throw new Error(
+        "La respuesta no corresponde a la sucursal seleccionada. Conservamos tu pedido para comprobarlo sin duplicarlo.",
+      );
+    return order;
+  },
   order: (code: string, phone: string) =>
     request(
       `orders/${segment(code)}?${new URLSearchParams({ phone })}`,

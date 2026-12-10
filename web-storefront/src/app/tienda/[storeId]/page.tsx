@@ -5,5 +5,5 @@ export default async function Page({
   params: Promise<{ storeId: string }>;
 }) {
   const { storeId } = await params;
-  return <Catalog storeId={storeId} />;
+  return <Catalog key={storeId} storeId={storeId} />;
 }

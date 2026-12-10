@@ -1,8 +1,10 @@
 "use client";
 import Link from "next/link";
+import { api } from "@/lib/api";
+import { selectedStore } from "@/lib/storage";
 import { ShoppingBag, MapPin, Package, Clock, Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatPEN, type Order } from "@/lib/domain";
+import { formatPEN, type Order, type Store } from "@/lib/domain";
 export function Brand() {
   return (
     <Link href="/" className="brand" aria-label="Cerca, elegir sucursal">
@@ -25,12 +27,46 @@ export function Header() {
     </header>
   );
 }
-export function Footer() {
+export function Footer({ store }: { store?: Store | null }) {
+  const [saved, setSaved] = useState<Store | null>(null);
+  useEffect(() => {
+    if (store) return;
+    const controller = new AbortController();
+    try {
+      const id = selectedStore();
+      if (id)
+        api
+          .stores(controller.signal)
+          .then((data) => {
+            if (!controller.signal.aborted)
+              setSaved(data.items.find((item) => item.id === id) ?? null);
+          })
+          .catch(() => {
+            /* Main content provides the actionable retry banner. */
+          });
+    } catch {
+      /* Storage is optional for browsing. */
+    }
+    return () => controller.abort();
+  }, [store]);
+  const branch = store ?? saved;
   return (
     <footer className="container footer">
       <Brand />
-      <p>Tu tienda, más cerca. Compra online y recoge en tu sucursal.</p>
-      <span>Precios y disponibilidad por tienda.</span>
+      {branch ? (
+        <div>
+          <strong>{branch.name}</strong>
+          {branch.address && <p>{branch.address}</p>}
+          {branch.phone && <p>Teléfono: {branch.phone}</p>}
+        </div>
+      ) : (
+        <p>Elige una sucursal para ver precios y disponibilidad.</p>
+      )}
+      <nav aria-label="Enlaces de sucursal">
+        <Link href="/seguimiento">Seguimiento de pedidos</Link>
+        <span> · </span>
+        <Link href="/">Cambiar sucursal</Link>
+      </nav>
     </footer>
   );
 }
@@ -159,22 +195,35 @@ export function CopyCode({ code }: { code: string }) {
       <div className="code-row">
         <code>{code}</code>
         <button
-          className="icon-button"
+          className="button secondary copy-code"
           aria-label="Copiar código"
           onClick={async () => {
             try {
-              await navigator.clipboard.writeText(code);
-              setMessage("Código copiado");
+              if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(code);
+              } else {
+                // Android over LAN HTTP has no Clipboard API; preserve user activation.
+                const field = document.createElement("textarea");
+                field.value = code;
+                field.style.position = "fixed";
+                field.style.opacity = "0";
+                document.body.appendChild(field);
+                try {
+                  field.select();
+                  if (!document.execCommand("copy"))
+                    throw new Error("copy failed");
+                } finally {
+                  field.remove();
+                }
+              }
+              setMessage("¡Copiado!");
             } catch {
               setMessage("Selecciona el código y cópialo manualmente.");
             }
           }}
         >
-          {message === "Código copiado" ? (
-            <Check size={19} />
-          ) : (
-            <Copy size={19} />
-          )}
+          {message === "¡Copiado!" ? <Check size={19} /> : <Copy size={19} />}
+          {message === "¡Copiado!" ? "¡Copiado!" : "Copiar código"}
         </button>
       </div>
       <span className="small" aria-live="polite">

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
 import { type Context, scope, scoped, auth } from './context.js';
-import { requirePermission, can, write, reader, economist, lockStore } from '../services/access.js';
+import { requirePermission, can, write, economist, lockStore } from '../services/access.js';
 import { Operation, openPeriod, post, audit } from '../services/ledger.js';
 import { scalar, one, rows, jsonRows, transaction, type PoolClient } from '../db/index.js';
 import { metricsSql, topSql, webSql } from '../db/report-sql.js';
@@ -59,7 +59,15 @@ export function reportRoutes(r: Router, c: Context): void {
         async (tx) => {
           const m = await metrics(tx, s.store!, from, to);
           m.store_id = s.store;
-          if (!can(s, 'dashboard.finanzas_tienda')) for (const key of financial) delete m[key];
+          if (!can(s, 'dashboard.finanzas_tienda')) {
+            for (const key of [...financial, 'net_sales_cents']) delete m[key];
+            m.top_products = m.top_products.map((item: Record<string, unknown>) => ({
+              product_id: item.product_id,
+              product_name: item.product_name,
+              quantity: item.quantity,
+            }));
+            m.web_orders = { pending_count: m.web_orders.pending_count, paid_count: m.web_orders.paid_count };
+          }
           return m;
         },
         true,
@@ -67,7 +75,7 @@ export function reportRoutes(r: Router, c: Context): void {
     );
   });
   r.get('/accounting/global-dashboard', sc, async (req, res) => {
-    requirePermission(scope(req), 'dashboard.consolidado_global');
+    economist(auth(req));
     const [from, to] = dates(page(req.query));
     res.json(
       await transaction(
@@ -101,7 +109,7 @@ export function reportRoutes(r: Router, c: Context): void {
     );
   });
   r.get('/accounting/journal', async (req, res) => {
-    reader(auth(req));
+    economist(auth(req));
     const p = page(req.query),
       [from, to] = dates(p),
       start = DateTime.fromISO(from).setZone('America/Lima').toISODate(),

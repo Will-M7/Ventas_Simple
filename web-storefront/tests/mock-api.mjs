@@ -40,11 +40,27 @@ const products = names.map((name, i) => ({
   in_stock: i !== 5,
   has_image: i === 0,
 }));
+function catalog(storeId) {
+  if (storeId === sid) return products;
+  return [
+    { ...products[0], sale_price_cents: 1650, available_stock: 2 },
+    {
+      ...products[1],
+      product_id: "44444444-4444-4444-8444-000000000007",
+      name: "Galletas de avena 200 g",
+      sale_price_cents: 790,
+      available_stock: 3,
+    },
+  ];
+}
 let saved = new Map();
 let posts = [];
 http
   .createServer(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "http://localhost:3000");
+    res.setHeader(
+      "Access-Control-Allow-Origin",
+      `http://localhost:${process.env.E2E_WEB_PORT || 3000}`,
+    );
     res.setHeader("Access-Control-Allow-Headers", "Content-Type");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
     res.setHeader("Content-Type", "application/json");
@@ -67,39 +83,52 @@ http
     }
     if (p === "/test/posts") return send(200, posts);
     if (p === "/api/public/v1/stores") return send(200, { items: stores });
+    const storeId = p.match(/^\/api\/public\/v1\/stores\/([^/]+)\//)?.[1];
+    if (storeId && !stores.some((s) => s.id === storeId))
+      return send(404, { error: { message: "Sucursal no encontrada" } });
     if (p.endsWith("/categories"))
       return send(200, { items: [{ id: cid, name: "Despensa" }] });
     if (p.endsWith("/products")) {
-      const items = products
-        .filter(
-          (i) =>
-            !u.searchParams.get("q") ||
-            i.name
-              .toLowerCase()
-              .includes(u.searchParams.get("q").toLowerCase()),
-        )
-        .map((i) =>
-          p.includes(sid2)
-            ? { ...i, sale_price_cents: i.sale_price_cents + 100 }
-            : i,
-        );
+      const items = catalog(storeId).filter(
+        (i) =>
+          !u.searchParams.get("q") ||
+          i.name.toLowerCase().includes(u.searchParams.get("q").toLowerCase()),
+      );
       return send(200, { items, total: items.length, limit: 12, offset: 0 });
     }
     if (p.endsWith("/orders") && req.method === "POST") {
       const data = JSON.parse(body);
       posts.push(data);
-      let order = saved.get(data.client_order_ref);
+      const reference = `${storeId}:${data.client_order_ref}`;
+      let order = saved.get(reference);
       if (!order) {
+        if (
+          data.items.some(
+            (item) =>
+              !catalog(storeId).some(
+                (product) =>
+                  product.product_id === item.product_id &&
+                  item.quantity > 0 &&
+                  item.quantity <= product.available_stock,
+              ),
+          )
+        )
+          return send(409, {
+            error: { message: "Stock informativo insuficiente para producto" },
+          });
         order = {
           id: crypto.randomUUID(),
-          order_code: "WEB-0123456789ABCDEFGHJKMNPQRST",
+          order_code:
+            storeId === sid
+              ? "WEB-0123456789ABCDEFGHJKMNPQRST"
+              : "WEB-MIRAFLORES0123456789ABCDEFG",
           status: "PENDIENTE_PAGO",
           created_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
           paid_at: null,
           store: stores.find((s) => p.includes(s.id)),
           items: data.items.map((item) => {
-            const product = products.find(
+            const product = catalog(storeId).find(
               (p) => p.product_id === item.product_id,
             );
             return {
@@ -115,7 +144,7 @@ http
           (n, i) => n + i.subtotal_cents,
           0,
         );
-        saved.set(data.client_order_ref, order);
+        saved.set(reference, order);
         return send(201, order);
       }
       return send(200, order);
@@ -128,6 +157,6 @@ http
     }
     return send(404, { error: { message: "No encontrado" } });
   })
-  .listen(3001, "127.0.0.1", () =>
-    console.log("Fixture public API: http://127.0.0.1:3001"),
+  .listen(Number(process.env.E2E_API_PORT || 3001), "127.0.0.1", () =>
+    console.log("Fixture public API ready"),
   );

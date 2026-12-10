@@ -7,6 +7,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(project(":app:shared"))
 

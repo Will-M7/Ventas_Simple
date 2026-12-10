@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { orderReference } from "@/lib/order-reference";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -48,7 +49,7 @@ export function Checkout({ storeId }: { storeId: string }) {
       if (!basket.ref && !basket.pending && basket.cart.length)
         update((current) => ({
           ...current,
-          ref: current.ref || crypto.randomUUID(),
+          ref: current.ref || orderReference(),
         }));
       if (basket.pending) {
         setName(basket.pending.customer_name);
@@ -83,7 +84,7 @@ export function Checkout({ storeId }: { storeId: string }) {
       const current = readBasket(storeId);
       retry = !!current.pending;
       body = current.pending || {
-        client_order_ref: current.ref || crypto.randomUUID(),
+        client_order_ref: current.ref || orderReference(),
         customer_name: name.trim(),
         customer_phone: normalizePhone(phone),
         customer_doc: doc.trim() || null,
@@ -209,12 +210,16 @@ export function Checkout({ storeId }: { storeId: string }) {
                   : ""}
                 . Sigue el estado para verificar su confirmación.
               </p>
+              <Notice>
+                El stock se separará en tienda al confirmarse el pago. La
+                creación del pedido todavía no reserva productos.
+              </Notice>
               <OrderSummary order={receipt.order} />
               <Link
                 className="button wide"
                 href={`/seguimiento?code=${encodeURIComponent(receipt.order.order_code)}`}
               >
-                Seguir estado del pedido
+                Seguir mi pedido ahora
               </Link>
               <button
                 className="button secondary wide"
@@ -392,7 +397,7 @@ export function Checkout({ storeId }: { storeId: string }) {
           </>
         )}
       </main>
-      <Footer />
+      <Footer store={receipt?.order.store} />
     </>
   );
 }

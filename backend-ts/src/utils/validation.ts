@@ -16,8 +16,8 @@ export const text = (max: number) =>
 export const password = z
   .string()
   .refine(
-    (v) => [...v].length >= 12 && Buffer.byteLength(v) <= 1024,
-    'Contraseña: mínimo 12 caracteres y máximo 1024 bytes',
+    (v) => [...v].length >= 8 && Buffer.byteLength(v) <= 1024,
+    'Contraseña: mínimo 8 caracteres y máximo 1024 bytes',
   );
 export const optional = <T extends z.ZodType>(schema: T) => schema.nullish().transform((v) => v ?? null);
 export const payment = z.enum(['EFECTIVO', 'YAPE_PLIN', 'TARJETA', 'TRANSFERENCIA', 'MIXTO']);

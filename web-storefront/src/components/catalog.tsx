@@ -347,7 +347,7 @@ export function Catalog({ storeId }: { storeId: string }) {
           </Empty>
         )}
       </main>
-      <Footer />
+      <Footer store={store} />
       {toast && (
         <div className="toast" role="status">
           {toast}

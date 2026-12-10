@@ -174,7 +174,7 @@ export function StoreSelector() {
           ))}
         </section>
       </main>
-      <Footer />
+      <Footer store={previous} />
     </>
   );
 }

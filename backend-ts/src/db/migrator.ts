@@ -5,7 +5,13 @@ import { resolve } from 'node:path';
 import type pg from 'pg';
 import { transaction, scalar, rows, createPool } from './index.js';
 import { loadConfig } from '../config/index.js';
-const files = ['0001_init_erp_v2.sql', '0002_operational_indexes.sql', '0003_web_orders_lifecycle.sql'];
+const files = [
+  '0001_init_erp_v2.sql',
+  '0002_operational_indexes.sql',
+  '0003_web_orders_lifecycle.sql',
+  '0004_governance_and_single_store.sql',
+  '0005_unified_admin_google_screens.sql',
+];
 export async function migrate(pool: pg.Pool): Promise<void> {
   await transaction(pool, async (tx) => {
     await tx.query('SELECT pg_advisory_xact_lock(72026000)');

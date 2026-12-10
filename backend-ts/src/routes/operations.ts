@@ -647,6 +647,7 @@ export function operationRoutes(r: Router, c: Context): void {
   ]) {
     r.get(base + '/' + spec.path, sc, async (req, res) => {
       const s = scope(req);
+      if (s.actor.system_role === 'SUPER_ADMIN') throw forbidden();
       if (spec.permission === 'sales') {
         if (
           !['pos.vender', 'pos.anular_venta', 'dashboard.operativo_tienda', 'dashboard.finanzas_tienda'].some(

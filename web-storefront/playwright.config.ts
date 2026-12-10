@@ -1,19 +1,22 @@
 import { defineConfig } from "@playwright/test";
+const apiPort = process.env.E2E_API_PORT || "3001";
+const webPort = process.env.E2E_WEB_PORT || "3000";
 export default defineConfig({
   testDir: "./tests",
   testMatch: "*.spec.ts",
   fullyParallel: false,
   workers: 1,
-  use: { baseURL: "http://localhost:3000", headless: true },
+  use: { baseURL: `http://localhost:${webPort}`, headless: true },
   webServer: [
     {
       command: "node tests/mock-api.mjs",
-      url: "http://127.0.0.1:3001/api/public/v1/stores",
+      env: { E2E_API_PORT: apiPort, E2E_WEB_PORT: webPort },
+      url: `http://127.0.0.1:${apiPort}/api/public/v1/stores`,
       reuseExistingServer: false,
     },
     {
-      command: "npm run start",
-      url: "http://localhost:3000",
+      command: `node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port ${webPort}`,
+      url: `http://localhost:${webPort}`,
       reuseExistingServer: false,
     },
   ],

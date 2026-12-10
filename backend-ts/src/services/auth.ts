@@ -4,10 +4,17 @@ import type pg from 'pg';
 import type { Config } from '../config/index.js';
 import { rows, one, type PoolClient, scalar } from '../db/index.js';
 import { write, permissions, type Actor } from './access.js';
-import { unauthorized } from '../utils/errors.js';
+import { ApiError, forbidden, unauthorized } from '../utils/errors.js';
 import { password as passwordSchema, text, uuid } from '../utils/validation.js';
 import { randomUUID } from 'node:crypto';
+import { GLOBAL_SCREENS } from '../domain/screens.js';
 import { Semaphore } from '../utils/semaphore.js';
+export const actorColumns = `u.id,u.username,u.full_name,u.system_role,u.session_version,u.is_root_admin,
+  CASE WHEN u.is_root_admin THEN '["sucursales","usuarios","finanzas_globales","auditoria"]'::jsonb
+    WHEN u.system_role='ECONOMISTA' THEN '["finanzas_globales"]'::jsonb
+    ELSE COALESCE(gr.screens,u.global_screens) END AS global_screens,
+  u.global_role_id,(u.google_sub IS NOT NULL) AS has_google_linked,u.google_email`;
+export const actorTables = 'users u LEFT JOIN global_admin_roles gr ON gr.id=u.global_role_id';
 const slots = new Semaphore(4);
 export const hashPassword = (password: string): Promise<string> =>
   slots.run(() =>
@@ -54,6 +61,7 @@ export async function requireAuth(pool: pg.Pool, config: Config, authorization?:
     });
     if (
       typeof decoded === 'string' ||
+      decoded.purpose === 'elevation' ||
       !uuid.safeParse(decoded.sub).success ||
       !Number.isInteger(decoded.session_version) ||
       decoded.session_version < 1 ||
@@ -74,7 +82,7 @@ export async function requireAuth(pool: pg.Pool, config: Config, authorization?:
   const found = (
     await rows<Actor>(
       pool,
-      'SELECT id,username,full_name,system_role,session_version FROM users WHERE id=$1 AND is_active AND session_version=$2',
+      `SELECT ${actorColumns} FROM ${actorTables} WHERE u.id=$1 AND u.is_active AND u.session_version=$2`,
       [claims.sub, claims.session_version],
     )
   )[0];
@@ -104,7 +112,7 @@ export async function login(pool: pg.Pool, config: Config, username: string, pas
   const user = (
     await rows(
       pool,
-      'SELECT id,username,full_name,system_role,session_version,password_hash,is_active FROM users WHERE username=$1',
+      `SELECT ${actorColumns},u.password_hash,u.is_active FROM ${actorTables} WHERE u.username=$1`,
       [username],
     )
   )[0];
@@ -121,7 +129,7 @@ export async function changePassword(
 ) {
   const before = await scalar<string>(pool, 'SELECT password_hash FROM users WHERE id=$1', [actor.id]);
   if (!(await verify(current, before))) throw unauthorized();
-  const hash = await hashPassword(next);
+  const hash = await hashPassword(passwordSchema.parse(next));
   return write(pool, actor, async (tx) => {
     if (
       (await scalar<string>(tx, 'SELECT password_hash FROM users WHERE id=$1 FOR UPDATE', [actor.id])) !==
@@ -146,8 +154,60 @@ export async function bootstrap(pool: pg.Pool, config: Config): Promise<void> {
     const username = text(60).parse(config.BOOTSTRAP_ADMIN_USER);
     const password = passwordSchema.parse(config.BOOTSTRAP_ADMIN_PASS);
     await tx.query(
-      "INSERT INTO users(id,username,full_name,password_hash,system_role) VALUES($1,$2,'Administrador inicial',$3,'SUPER_ADMIN')",
-      [randomUUID(), username, await hashPassword(password)],
+      "INSERT INTO users(id,username,full_name,password_hash,system_role,is_root_admin,global_screens) VALUES($1,$2,'Administrador General',$3,'SUPER_ADMIN',TRUE,$4)",
+      [randomUUID(), username, await hashPassword(password), JSON.stringify(GLOBAL_SCREENS)],
     );
   });
+}
+
+/** Separate audience and purpose prevent short elevation tokens from becoming sessions. */
+export async function verifyElevation(pool: pg.Pool, config: Config, actor: Actor, password: string) {
+  if (!['SUPER_ADMIN', 'ECONOMISTA'].includes(actor.system_role)) throw forbidden();
+  const hash = await scalar<string>(
+    pool,
+    'SELECT password_hash FROM users WHERE id=$1 AND is_active AND session_version=$2',
+    [actor.id, actor.session_version],
+  );
+  if (!(await verify(password, hash))) throw new ApiError(403, 'invalid_password', 'Contraseña incorrecta');
+  const issued = Math.floor(Date.now() / 1000);
+  return {
+    elevated_until: new Date((issued + 300) * 1000).toISOString(),
+    elevation_token: jwt.sign(
+      { sub: actor.id, session_version: actor.session_version, purpose: 'elevation', iat: issued },
+      config.JWT_SECRET,
+      {
+        algorithm: 'HS256',
+        issuer: config.JWT_ISSUER,
+        audience: config.JWT_AUDIENCE + ':elevation',
+        expiresIn: 300,
+      },
+    ),
+  };
+}
+export function requireElevation(config: Config, actor: Actor, value?: string): void {
+  if (actor.system_role === 'NONE') return;
+  try {
+    if (!value) throw new Error();
+    const claims = jwt.verify(value, config.JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: config.JWT_ISSUER,
+      audience: config.JWT_AUDIENCE + ':elevation',
+      subject: actor.id,
+    });
+    if (
+      typeof claims === 'string' ||
+      claims.purpose !== 'elevation' ||
+      claims.session_version !== actor.session_version ||
+      !Number.isInteger(claims.iat) ||
+      claims.iat! > Math.floor(Date.now() / 1000) ||
+      claims.exp !== claims.iat! + 300
+    )
+      throw new Error();
+  } catch {
+    throw new ApiError(
+      403,
+      'elevation_required',
+      'Confirma tu identidad para continuar durante cinco minutos',
+    );
+  }
 }

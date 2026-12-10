@@ -1,4 +1,4 @@
-# Clientes internos ERP v2 — Android y Desktop
+# Clientes internos v2.2 — Android y Desktop
 
 Los dos clientes internos consumen el contrato TypeScript/Express/PostgreSQL de `backend-ts/` bajo `/api/v2/`. Configura en el login la raíz del servidor, por ejemplo `http://192.168.1.20:3001/` o `https://erp.example/`. Una IP sin puerto usa `3001`. El emulador Android puede usar `http://10.0.2.2:3001/`. La prueba de conexión consulta `/health`; no guarda credenciales ni cambia el servidor hasta ingresar.
 
@@ -18,7 +18,7 @@ Los dos clientes internos consumen el contrato TypeScript/Express/PostgreSQL de 
 
 El login usa `auth/login`. Los identificadores son cadenas UUID. El backend devuelve tiendas con `id`, `code`, `name`, `role_id`, `role_name`, `permissions`; el modelo también admite los alias `store_id`, `store_code`, `store_name`. Se conserva `expires_in`; la revocación/expiración efectiva la valida el servidor en cada llamada.
 
-`NONE` con una tienda se selecciona automáticamente. Los usuarios con varias tiendas y los roles de sistema pasan por el selector. Sin asignación se informa explícitamente. El botón superior cambia de sucursal y recrea el estado de las pantallas, cancelando sus consultas y eliminando resultados en memoria. Los borradores persistidos se conservan por tienda. El selector de roles de sistema vuelve a consultar las sucursales activas, incluyendo las recién creadas. Los cambios de asignaciones/permisos de colaboradores se obtienen al ingresar de nuevo; el servidor aplica sus permisos actuales en cada petición aunque un menú de una sesión anterior siga visible.
+El colaborador entra directamente en su única sucursal activa. Sin asignación ve «Usuario no asignado». El Administrador General entra a sus pantallas globales; las cuentas ECONOMISTA anteriores conservan acceso a Finanzas Globales. Los cambios de permisos se aplican en el servidor en cada petición; la lista de sucursales de la sesión se obtiene al iniciar sesión.
 
 Toda llamada privada adjunta Bearer y, cuando existe, `X-Store-Id`. Las rutas de tienda se construyen con ese mismo identificador. La descarga de imagen siempre usa `products/{id}/image`; no se publica ni se usa una ruta estática de uploads. Coil no mantiene caché de imágenes privadas entre sesiones. El interceptor no envía credenciales a hosts externos ni sigue redirecciones.
 
@@ -26,14 +26,14 @@ Un contador de generación protege contra `401` tardíos de logins anteriores, i
 
 ## Operación
 
-Las pestañas y acciones dependen de `PermissionChecker`, nunca de nombres de roles locales. `SUPER_ADMIN` tiene las 22 capacidades operativas/administrativas y lectura del diario; ajustes/cierres manuales son exclusivos del economista. `ECONOMISTA` recibe lectura operativa/global, dashboards, diario, ajustes y períodos; no vende, anula ni crea roles.
+Las pantallas y acciones dependen de `PermissionChecker`, las pantallas globales recibidas y los permisos de la sucursal. `SUPER_ADMIN` con `finanzas_globales` y el Administrador Principal tienen acceso al consolidado, diario, ajustes, cierres y desglose financiero por sucursal. `is_root_admin` identifica la cuenta protegida: la interfaz oculta su desactivación y cambios de funciones. Los administradores mantienen separados los permisos de gestión y las operaciones de POS/caja. Las cuentas `ECONOMISTA` anteriores se presentan como Administrador General con Finanzas.
 
 - **POS y ventas:** catálogo buscable y paginado, código exacto por escáner, carrito persistido, EFECTIVO/YAPE_PLIN/TARJETA/TRANSFERENCIA/MIXTO. Efectivo y mixto requieren la caja propia abierta; un acceso directo lleva a abrirla. El componente mixto se valida entre cero y el total. El vuelto se calcula en centavos y no se envía como precio al backend. Ventas admite fechas y anulación autorizada.
 - **Cajas:** apertura, cajas activas propias y las visibles por historial, gastos, cierre con efectivo declarado y resultado del arqueo. El esperado/diferencia definitivos son los devueltos al cerrar; el valor almacenado de una caja abierta no sustituye ese cálculo. Solo el dueño o el superadministrador ve las acciones sobre una caja ajena.
 - **Catálogo:** productos configurados/no configurados, alta/edición global, categoría, actividad, precio/stock mínimo/visibilidad web locales. El alta guarda primero el producto y abre la subida de imagen si tiene permiso; la imagen tiene un reintento independiente de hasta 5 MiB JPEG/PNG/WebP. Editar precio no modifica existencias ni costo.
 - **Inventario:** compra con varias líneas y costo unitario exacto, ajustes con motivo, Kardex paginado con fechas/producto/movimiento. Compras y ajustes conservan su UUID de operación para reintentar.
 - **Pedidos web:** estado, búsqueda y paginación, expiración de vencidos, cancelación pendiente y avance a listo/entregado. La confirmación manual exige permiso de vender, referencia externa y medio digital, y conserva `operation_id`. Un pedido pagado se cancela anulando su venta vinculada, no cambiando arbitrariamente el estado.
-- **Administración:** alta/edición de sucursales, primer economista por superadministrador (el backend valida la excepción), usuarios/estado/reset, asignaciones con overrides anulables y roles con checkboxes del catálogo real de 22 permisos. Un administrador local solo puede marcar permisos que posee. Retirar un rol respeta la eliminación/desactivación decidida por la API.
+- **Administración:** alta/edición de sucursales, primer economista por superadministrador (el backend valida la excepción), usuarios/estado/reset, asignaciones con overrides anulables y roles con casillas para ocho pantallas del sistema. Un administrador local solo puede marcar permisos que posee. Retirar un rol respeta la eliminación/desactivación decidida por la API.
 - **Personal:** sueldo/frecuencia efectivos, registro de pago con UUID y componente mixto, historial por fechas.
 - **Dashboard:** operativo y financiero según permisos, consolidado por sucursal con resultado, inventario actual y arqueos. El libro diario muestra líneas; el economista puede crear asientos de varias líneas con debe/haber balanceado y cerrar períodos de tienda o globales. El cierre advierte su efecto antes de confirmar.
 
@@ -66,3 +66,126 @@ Ejecutar Desktop: `./gradlew :app:desktopApp:run --no-configuration-cache`.
 Las pruebas Android ejercitan el mismo dominio/transporte usado por Desktop: 10 000 valores `Long` aleatorios más extremos, overflow/entrada inválida, permisos por rol y tienda, persistencia previa al envío, aislamiento/recreación/borrador dañado, formas de pago y contratos HTTP con MockWebServer, imágenes privadas, invalidación actual y tardía, y cambio de tienda durante una petición. No requieren un backend ni una base reales.
 
 Para aceptación en un entorno de pruebas: ingresar como cada rol; cambiar de tienda con un carrito; abrir caja; comprar existencias; vender mixto; cortar la red al confirmar y reintentar; verificar una sola venta; anular; cerrar con diferencia; gestionar un pedido web y comprobar el diario/cierre. Las verificaciones automatizadas de este cambio cubren compilación y pruebas de dominio/transporte; no sustituyen esa aceptación visual con dispositivos y servidor desplegado.
+
+## Navegación inferior y directorio global
+
+Android y Desktop comparten una barra inferior Material 3. El Administrador Principal tiene Sucursales, Usuarios, Finanzas Globales, Auditoría y Perfil. Cada administrador adicional recibe únicamente sus pantallas globales asignadas, más Perfil. Los roles globales se crean y editan desde Usuarios; su consulta también requiere la confirmación de cinco minutos que establece el servidor.
+
+Las once pantallas de sucursal son Ventas (POS), Historial de Ventas, Pedidos Web, Caja y Gastos, Inventario, Compras, Kardex, Catálogo y Precios, Finanzas de Tienda, Personal y Pagos, y Perfil. Se muestran como destinos independientes. Hasta cuatro pantallas totales se muestran directamente; desde cinco, la barra contiene las tres primeras, Más y Perfil. Más abre una cuadrícula con los otros destinos, sin mezclar sus contenidos ni duplicar Perfil. Sin sucursal se mantiene el bloqueo operativo, con acceso al perfil.
+
+Los detalles administrativos abren contexto de sucursal explícito; no son una pantalla previa obligatoria al login. Volver al ámbito global borra ese contexto de la sesión activa. Los borradores siguen aislados por servidor/usuario/tienda.
+
+## Recuperación HTTP
+
+`HttpPool` es compartido por ApiFactory, ErpClient, DesktopApi y descargas privadas. Usa `ConnectionPool(5, 30, TimeUnit.SECONDS)` y `retryOnConnectionFailure(true)`, antes del keep-alive de 65 segundos de Node. Las respuestas se consumen y cierran con `use`. Login y lecturas pueden recuperar conexiones cerradas; las escrituras con UUID durable conservan cuerpo/referencia. Las mutaciones sin idempotencia se marcan `isOneShot` para impedir que una recuperación de transporte las duplique automáticamente. Un resultado incierto conserva las reglas de conciliación ya existentes.
+
+Las pruebas verifican las cinco pantallas del raíz, restricciones de roles globales, las once pantallas locales y los límites de cuatro/cinco destinos, contraseña de ocho caracteres, contratos de Google, conservación de permisos parciales al editar roles y recuperación de conexiones. La compilación no sustituye un ensayo con lectores, impresoras y huella en dispositivos físicos.
+
+## Paso 2 · Organización operativa y UX
+
+La interfaz usa superficies neutras con bordes, jerarquía tipográfica Material 3, controles táctiles de al menos 48 dp y color semántico reservado a estados. No se incorporaron logos ni branding comercial. En listados las acciones son secundarias; el formulario o detalle concentra su acción principal. Anulaciones, desactivaciones, retiros de roles y cierres muestran impacto y una segunda confirmación explícita antes de enviar. Los roles se editan seleccionando pantallas independientes. Las acciones existentes conservan sus permisos y los accesos parciales anteriores no se amplían al cambiar solo el nombre del rol.
+
+POS mantiene búsqueda con debounce, filtro de categorías y escaneo de coincidencia exacta. En móvil el resumen y cobro permanecen en una barra inferior sobre la navegación; en Desktop ancho, catálogo y carrito se separan en paneles. Cantidades, recibido/vuelto, medios y UUID durable conservan las reglas de dinero existentes. El acceso al historial es secundario; los usuarios autorizados pueden abrir el detalle y solicitar la anulación con confirmación.
+
+Pedidos Web abre en Pagados / Por preparar y sigue con Listos, Pendientes, Entregados e Historial (combina vencidos/anulados con paginación). El detalle ofrece el siguiente paso válido y la confirmación manual solo aparece con permiso de venta. Inventario, Compras y Kardex tienen pantallas separadas. Inventario muestra nombre, precio, cantidad y detalles; los ajustes manuales mantienen su motivo y referencia de operación.
+
+Sucursales y Usuarios tienen listado y detalle lateral en Desktop ancho, y navegación vertical en móvil. El detalle de sucursal distingue Roles, Usuarios, Productos y Stock, y Finanzas propias, respetando los accesos globales. Finanzas muestra KPIs globales y comparativas por sucursal con estado de ganancia/pérdida.
+
+### Límite del contrato actual de caja
+
+La API de caja abierta entrega fondo inicial y un campo esperado almacenado, pero **no expone lista ni total de gastos de un turno, ni un esperado recalculado en tiempo real**. Para no cambiar el backend ni mostrar un saldo falso, la vista muestra apertura e ingresos consultables por ventas, y marca los gastos registrados desde esta pantalla como información parcial. Actualizar vuelve a consultar ventas; no es un flujo de eventos en tiempo real. La consulta tiene un límite defensivo: si no se puede completar el resumen, se informa y no se presenta un subtotal como total.
+
+El arqueo oficial llega al cerrar: esperado, declarado y diferencia exacta. Se presenta como cuadra/sobrante/faltante. Para completar el resumen en tiempo real y recuperar gastos anteriores/de otros dispositivos se necesita ampliar el contrato del backend en una fase autorizada. Igualmente, el listado de ventas actual no entrega sus líneas de productos: el detalle presenta los campos del comprobante disponibles, sin inventar líneas.
+
+Los componentes de escaneo, HID, comprobantes, impresión y elevación conservan su implementación. Los importes permanecen en `Long` y los borradores conservan sus referencias para reintentar sin duplicar operaciones.
+
+### Bloque 1: acceso persistente y administración
+
+Android guarda la sesión completa y su vencimiento absoluto en las preferencias
+privadas `store_session`, excluidas del respaldo y la transferencia. Cerrar la app
+conserva el acceso hasta su vencimiento; cerrar sesión, cambiar de servidor o
+recibir una respuesta de sesión revocada lo borra. Los colaboradores ingresan a su
+única sucursal; sin asignación ven «Usuario no asignado».
+
+El administrador dispone de las pantallas globales asignadas y Perfil; el principal incluye también Finanzas Globales. Las sucursales
+agrupan roles por pantallas, colaboradores y productos con precio y ajuste de
+stock. La auditoría es de lectura y conserva importes en centavos.
+
+Las escrituras de cuentas supremas solicitan confirmación durante cinco minutos.
+Android permite activar la huella desde Perfil: una clave de AndroidKeyStore exige
+biometría fuerte en cada uso para cifrar o descifrar la credencial. La credencial
+cifrada queda ligada a la cuenta y al servidor. Se elimina al cerrar sesión o
+cambiar la contraseña. Si cambia el registro biométrico, falla la huella o se usa
+Desktop, se confirma con contraseña. El token temporal nunca se guarda en disco.
+La validación física del sensor requiere un teléfono Android con huella registrada.
+
+### Bloque 2: lectores físicos y comprobantes
+
+En **Vender**, la pistola USB/OTG, Bluetooth HID o caja escáner puede enviar el
+código y Enter sin enfocar un campo. Se reconocen ráfagas con pausas de hasta
+60 ms y promedio máximo de 35 ms entre caracteres; el buscador también permite
+escribir un código y pulsar Enter. Los lectores deben estar configurados como
+teclado y enviar Enter al finalizar. La lectura añade una unidad por coincidencia
+exacta de código de barras o SKU, únicamente si está configurada en esa sucursal y
+hay existencias considerando el carrito. Los avisos y el sonido no bloquean la
+siguiente lectura. Android mantiene **Escanear con cámara** como alternativa.
+
+Al cobrar, se archiva el detalle confirmado por el servidor antes de limpiar el
+borrador. Si falla el guardado local, se conserva la operación pendiente para
+reintentar con la misma referencia. La reimpresión nunca repite ni anula una venta.
+Los comprobantes muestran sucursal, dirección/teléfono registrados, correlativo,
+hora de Lima, productos, total y desglose del pago mixto en centavos exactos.
+
+- **Android:** selecciona una impresora Bluetooth clásica emparejada que admita
+  ESC/POS por SPP. Se recuerda la última selección. Los permisos de dispositivos
+  cercanos se solicitan al imprimir; sin permiso, Bluetooth disponible o equipos
+  emparejados se ofrece el servicio de impresión de Android. También puede
+  elegirse manualmente ese servicio. La exportación usa PDF nativo, caché privada
+  y un proveedor limitado a la carpeta `comprobantes/` para abrir o compartir.
+- **Desktop:** el diálogo del sistema permite elegir impresoras térmicas USB o
+  estándar mediante sus controladores. El PDF se guarda en Descargas/Documentos y
+  se abre con el lector asociado; si no hay lector, se muestra su ruta.
+- **Papel:** el selector de 58 mm/32 columnas o 80 mm/48 columnas se recuerda.
+  Configura el mismo ancho en la impresora o su controlador. El formato ESC/POS
+  utiliza inicialización, página de códigos PC850, alineación, totales en negrita,
+  avance y corte parcial; las impresoras sin cortador pueden ignorar el corte.
+
+**Límite del contrato actual:** el listado de ventas del backend no incluye sus
+ítems y no existe un endpoint de detalle de venta de solo lectura. Los comprobantes
+completos quedan disponibles para ventas confirmadas y archivadas por esta cuenta
+en este dispositivo. Para ventas históricas sin archivo local se permite imprimir
+un **Resumen de venta**, identificado claramente y sin inventar productos o usar
+precios actuales. La reimpresión completa de cualquier venta desde otro dispositivo
+requiere que el backend exponga los ítems históricos; este bloque no lo modifica.
+
+Las pruebas cubren ráfagas HID, paginación de coincidencias exactas, stock acumulado,
+conservación de la operación ante fallo local, formato ESC/POS, desbordamientos y
+PDF con varias páginas. Las muestras se generan en
+`app/androidApp/build/receipt-previews/`. La validación física requiere el lector y
+la impresora que se usarán en caja.
+
+## Google opcional
+
+Usuario y contraseña siguen siendo el acceso principal. Creación, cambio, restablecimiento y recuperación exigen al menos ocho caracteres y hasta 1024 bytes UTF-8. El perfil consulta `/auth/me` sin extender el vencimiento persistido de la sesión. Vincular o desvincular Google cierra la sesión revocada y explica que hay que ingresar nuevamente.
+
+Configura el mismo **cliente web de Google** que acepta el servidor:
+
+- Android: `GOOGLE_CLIENT_ID` al compilar, o `-PgoogleClientId=...`. Se incluye como `BuildConfig.GOOGLE_CLIENT_ID`. Registra también la aplicación Android y la firma correspondiente en el proyecto de Google. Se usa Credential Manager con selección explícita de cuenta.
+- Desktop: variable de entorno `GOOGLE_CLIENT_ID` al ejecutar (o propiedad JVM `google.clientId`). Registra `http://localhost:8765` como origen JavaScript autorizado del cliente web. El navegador del sistema muestra el botón oficial y devuelve el ID token a un receptor temporal ligado a `127.0.0.1:8765`, ruta aleatoria, origen y nonce. No se incluye un secreto de cliente ni se guarda el token de identidad. Cancelar o vencer el plazo cierra el receptor.
+- Servidor: debe tener su `GOOGLE_CLIENT_ID` configurado previamente. Esta implementación no modifica el backend. Si el cliente o servidor no están habilitados, la interfaz explica cómo solicitar la activación sin mostrar claves ni etiquetas de configuración.
+
+El servidor valida el ID token y vinculación previa; la aplicación no crea cuentas por correo ni acepta tokens como sesiones locales. Los endpoints usados son `auth/google/login`, `auth/google/recover-password`, `auth/google/link` y `users/{id}/google-link`. Las pruebas de Desktop comprueban el receptor local sin contactar cuentas Google reales; completar el consentimiento requiere las credenciales del despliegue.
+
+Referencias de integración: [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) y [botón web de Google](https://developers.google.com/identity/gsi/web/guides/display-button).
+
+## Compatibilidad de roles y precios
+
+El contrato actual representa algunas pantallas independientes mediante `permission_keys`, además de `store_roles.screens`. La aplicación solo envía nombres de pantalla que el servidor admite; Compras, Historial de Ventas y Kardex se conservan mediante sus permisos correspondientes. Los permisos compartidos de lectura de productos no abren otras pantallas por sí solos. Los roles anteriores con permisos parciales se conservan al editar datos sin cambiar sus selecciones.
+
+El precio local se guarda con `PUT stores/{store}/products/{product}`. El interruptor opcional del administrador llama después a `PATCH products/{product}/global-price`, sin crear configuraciones de productos en otras sucursales. Los ajustes de stock conservan `operation_id`. Ambas escrituras administrativas usan la confirmación de cinco minutos existente.
+
+Las pruebas de acceso están en `AccessV22Test.kt`, las de navegación en `WorkspaceNavigationTest.kt` y las del retorno del navegador en `DesktopGoogleSignInTest.kt`. Para incluir las pruebas específicas de Desktop:
+
+```bash
+./gradlew :app:androidApp:assembleDebug :app:androidApp:testDebugUnitTest :app:desktopApp:compileKotlin :app:desktopApp:test --no-configuration-cache
+```

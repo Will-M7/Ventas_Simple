@@ -194,7 +194,7 @@ class BarcodeFeedback : AutoCloseable {
             }
         }
         TopAppBar(
-            title = { Text(if (mode == ScannerMode.CONTINUOUS_SALE) "Escanear venta" else "Scanner", color = Color.White) },
+            title = { Text(if (mode == ScannerMode.CONTINUOUS_SALE) "Escanear venta" else "Escanear código", color = Color.White) },
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Cerrar", tint = Color.White) } },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
         )

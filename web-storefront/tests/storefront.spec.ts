@@ -1,10 +1,99 @@
 import { test, expect } from "@playwright/test";
+const fixtureAPI = `http://127.0.0.1:${process.env.E2E_API_PORT || 3001}`;
 const id = "11111111-1111-4111-8111-111111111111";
+const otherStore = "22222222-2222-4222-8222-222222222222";
+
+test("each branch keeps its own catalog, price, stock, checkout and saved cart", async ({
+  page,
+  request,
+}) => {
+  await request.get(`${fixtureAPI}/test/reset`);
+  await page.goto(`/tienda/${id}`);
+  const coffee = () =>
+    page
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", { name: "Café de origen 250 g" }),
+      });
+  await expect(coffee().locator(".price")).toHaveText("S/ 15.50");
+  await expect(coffee().locator(".stock")).toHaveText("8 unidades disponibles");
+  await expect(
+    page.getByRole("heading", { name: "Arroz extra 1 kg" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Galletas de avena 200 g" }),
+  ).toHaveCount(0);
+  await coffee().getByRole("button", { name: "Agregar", exact: true }).click();
+  await page.getByRole("link", { name: "Cambiar sucursal" }).first().click();
+  await page
+    .getByRole("link")
+    .filter({
+      has: page.getByRole("heading", {
+        name: "Sucursal Miraflores",
+        exact: true,
+      }),
+    })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/tienda/${otherStore}$`));
+  await expect(coffee().locator(".price")).toHaveText("S/ 16.50");
+  await expect(coffee().locator(".stock")).toHaveText("2 unidades disponibles");
+  await expect(
+    page.getByRole("heading", { name: "Arroz extra 1 kg" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Galletas de avena 200 g" }),
+  ).toBeVisible();
+  await coffee()
+    .getByRole("button", { name: /Aumentar cantidad/ })
+    .click();
+  await expect(
+    coffee().getByRole("button", { name: /Aumentar cantidad/ }),
+  ).toBeDisabled();
+  await coffee().getByRole("button", { name: "Agregar", exact: true }).click();
+  await page.getByRole("button", { name: /Mi carrito/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("S/ 33.00");
+  await page.getByRole("link", { name: "Continuar con mi pedido" }).click();
+  await page.getByLabel("Nombre completo").fill("Cliente Miraflores");
+  await page.getByLabel("Teléfono", { exact: false }).fill("987654321");
+  const posted = page.waitForRequest(
+    (req) =>
+      req.method() === "POST" &&
+      req.url().endsWith(`/stores/${otherStore}/orders`),
+  );
+  await page
+    .getByRole("button", { name: "Crear pedido pendiente de pago" })
+    .click();
+  expect((await posted).postDataJSON().items).toEqual([
+    { product_id: "44444444-4444-4444-8444-000000000001", quantity: 2 },
+  ]);
+  await expect(
+    page.getByRole("heading", { name: "¡Gracias por elegir cerca!" }),
+  ).toBeVisible();
+  await expect(page.locator(".confirmation")).toContainText(
+    "Sucursal Miraflores",
+  );
+  await expect(page.locator(".confirmation")).toContainText("S/ 33.00");
+  await page.goto(`/tienda/${id}`);
+  await page.getByRole("button", { name: /Mi carrito/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("S/ 15.50");
+  await expect(page.getByRole("dialog")).not.toContainText("S/ 33.00");
+});
 test("store isolation, stock controls, immutable retry, receipt and tracking", async ({
   page,
   request,
 }, testInfo) => {
-  await request.get("http://127.0.0.1:3001/test/reset");
+  await request.get(`${fixtureAPI}/test/reset`);
+  await page.addInitScript(() => {
+    // Exercise Android LAN HTTP capabilities even on Playwright's secure loopback origin.
+    Object.defineProperty(Crypto.prototype, "randomUUID", {
+      value: undefined,
+      configurable: true,
+    });
+    Object.defineProperty(Navigator.prototype, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+  });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "¿En qué sucursal comprarás?" }),
@@ -34,7 +123,7 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
     path: `test-results/${testInfo.project.name}-catalog.png`,
     fullPage: true,
   });
-  await page.getByRole("link", { name: "Cambiar sucursal" }).click();
+  await page.getByRole("link", { name: "Cambiar sucursal" }).first().click();
   await page
     .getByRole("link")
     .filter({
@@ -81,9 +170,17 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
   await expect(
     page.getByRole("heading", { name: "¡Gracias por elegir cerca!" }),
   ).toBeVisible();
-  const posts = await (
-    await request.get("http://127.0.0.1:3001/test/posts")
-  ).json();
+  await expect(
+    page.getByRole("button", { name: "Copiar código" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("El stock se separará en tienda", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Copiar código" }).click();
+  await expect(
+    page.getByRole("button", { name: "Copiar código" }),
+  ).toContainText("¡Copiado!");
+  const posts = await (await request.get(`${fixtureAPI}/test/posts`)).json();
   expect(posts).toHaveLength(2);
   expect(posts[0]).toEqual(posts[1]);
   expect(posts[0].client_order_ref).toMatch(/^[\da-f-]{14}4/);
@@ -91,7 +188,10 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
     path: `test-results/${testInfo.project.name}-confirmation.png`,
     fullPage: true,
   });
-  await page.getByRole("link", { name: "Seguir estado del pedido" }).click();
+  await page.getByRole("link", { name: "Seguir mi pedido ahora" }).click();
+  await expect(page.getByLabel("Teléfono", { exact: false })).toHaveValue(
+    "987654321",
+  );
   await expect(
     page.getByRole("heading", { name: "Pendiente de pago", exact: true }),
   ).toBeVisible();
@@ -110,7 +210,7 @@ test("validation, stock rejection and rate limit keep the reference and permit c
   page,
   request,
 }) => {
-  await request.get("http://127.0.0.1:3001/test/reset");
+  await request.get(`${fixtureAPI}/test/reset`);
   await page.goto(`/tienda/${id}`);
   await page
     .locator("article")
@@ -228,4 +328,52 @@ test("tracking shows every public status and hides automatic refresh when ended"
     if (index >= 3)
       await expect(page.getByLabel("Cada 15 segundos")).toHaveCount(0);
   }
+});
+
+test("catalog loading, backend retry, friendly empty state and real branch footer", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let phase: "down" | "empty" | "ready" = "down";
+  await page.route("**/api/public/v1/stores/*/products?*", async (route) => {
+    if (phase === "down") {
+      await wait;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { message: "Servicio no disponible" } }),
+      });
+    } else if (phase === "empty") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, limit: 12, offset: 0 }),
+      });
+    } else await route.continue();
+  });
+  await page.goto(`/tienda/${id}`);
+  await expect(page.getByText("Estamos preparando tu tienda…")).toBeVisible();
+  release();
+  await expect(page.locator("main").getByRole("alert")).toContainText(
+    "Servicio no disponible",
+  );
+  phase = "empty";
+  await page.getByRole("button", { name: "Reintentar", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No encontramos esos productos" }),
+  ).toBeVisible();
+  await expect(page.locator("footer")).toContainText("Sucursal Centro");
+  await expect(
+    page.locator("footer").getByRole("link", { name: "Cambiar sucursal" }),
+  ).toBeVisible();
+  phase = "ready";
+  await page
+    .getByPlaceholder("¿Qué necesitas hoy? Busca por nombre o SKU")
+    .fill("Café");
+  await expect(
+    page.getByRole("heading", { name: "Café de origen 250 g" }),
+  ).toBeVisible();
 });

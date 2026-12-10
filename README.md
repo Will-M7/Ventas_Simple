@@ -134,3 +134,73 @@ La suite anterior mantiene cobertura de permisos, concurrencia, stock, replays, 
 El `.gitignore` raíz excluye entornos reales, dependencias, builds, pruebas generadas, bases locales, logs e imágenes operativas; solo se versionan plantillas sin secretos y `backend-ts/uploads/.gitkeep`. [Comprobador](deploy/check-repository.mjs): `node deploy/check-repository.mjs` detecta artefactos rastreados y archivos nuevos no ignorados en rutas prohibidas. Elimina del índice cualquier archivo operativo previamente versionado; ignorarlo no basta.
 
 Los cambios de implementación y limpieza quedan visibles en `git status` para revisión. Un árbol sin cambios exige guardar esos cambios en un commit; esta consolidación no crea commits automáticamente.
+
+## Demo y pruebas en red local (laptop + Android)
+
+Usa una **base local de pruebas**. La semilla incorpora datos ficticios identificables y está prohibida con `NODE_ENV=production`, incluso si ese valor proviene de `backend-ts/.env`. No borra datos, no restablece contraseñas y se detiene ante identidades demo existentes incompatibles o inactivas. Las direcciones y teléfonos demo son ejemplos, no contactos comerciales verificados.
+
+Con PostgreSQL accesible en `127.0.0.1:5432`, ejecuta desde la raíz:
+
+```bash
+./scripts/start-lan.sh
+# Si hay varias interfaces y la detección elige otra:
+LAN_IP=192.168.1.25 ./scripts/start-lan.sh
+# Al terminar:
+./scripts/stop-lan.sh
+```
+
+Requiere Linux, Node >=22, npm, `postgresql-client` (`pg_isready`), OpenSSL, curl y util-linux (`flock`). Si PostgreSQL no responde, intenta iniciar el servicio local sin solicitar contraseña y muestra cómo iniciarlo manualmente o mediante el Compose descrito arriba. No cambia ni crea cuentas PostgreSQL. En el primer arranque crea `backend-ts/.env`, genera secretos independientes de 64 caracteres y una contraseña bootstrap aleatoria; **si aparece `replace_me`, edita `DATABASE_URL` y vuelve a ejecutar**. Para producción usa la guía de despliegue, no estos scripts demo.
+
+El script conserva secretos, conexión, contraseñas y orígenes existentes; agrega localhost, loopback y la IP LAN al CORS interno/público. Configura el backend en `0.0.0.0:3001` y escribe únicamente la URL pública en `web-storefront/.env.local`. Instala dependencias bloqueadas cuando faltan, recompila al cambiar las fuentes/configuración pública, verifica la semilla idempotente, inicia servicios y comprueba `/health` y la tienda. Al actualizar dependencias existentes, ejecuta `npm ci` en cada aplicación. Los logs, huellas de build y registros de proceso quedan en `scripts/.logs/`, ignorado por `scripts/.gitignore`.
+
+La laptop abre `http://localhost:3000`; Android abre **la URL LAN exacta que imprime el script**, con ambos equipos en la misma Wi-Fi. En el cliente interno Android configura `http://<IP_LAN>:3001/api/v2`. Permite 3000/3001 en el firewall de la red privada si fuera necesario; no expongas PostgreSQL al teléfono. Una red de invitados puede aislar los dispositivos. Si cambia la IP, repite el arranque para reconstruir la URL pública. Copiar códigos y generar referencias de checkout funcionan también por HTTP LAN. El código y teléfono del seguimiento se recuperan del comprobante local del mismo navegador; el teléfono no se incluye en la URL.
+
+Los scripts nunca matan un proceso solo porque ocupe 3000/3001. Reinician exclusivamente procesos registrados por un arranque anterior, comprobando PID, instante de inicio, usuario, directorio y comando. Un servicio iniciado manualmente debe cerrarse desde su terminal o gestor. La parada envía SIGTERM y espera el cierre; no fuerza procesos ni detiene PostgreSQL. Ante un fallo parcial del arranque se cierran los servicios recién iniciados.
+
+| Usuario nuevo | Contraseña inicial | Alcance |
+|---|---|---|
+| `admin` (o `BOOTSTRAP_ADMIN_USER`) | `BOOTSTRAP_ADMIN_PASS` en el archivo privado `backend-ts/.env` | SUPER_ADMIN: estructura y catálogo; sin operaciones financieras |
+| `economista` | `Economista2026!` | ECONOMISTA: auditoría y finanzas; gobernanza protegida |
+| `admin.centro` | `TiendaDemo2026!` | Administrador T001; también Encargado T002 para supervisión y compras |
+| `cajero1` | `TiendaDemo2026!` | Cajero T001 |
+| `almacen1` | `TiendaDemo2026!` | Almacenero T001 |
+| `vendedor.norte` | `TiendaDemo2026!` | Vendedor POS T002 |
+
+Estas contraseñas solo corresponden a cuentas **nuevas**; una cuenta existente conserva su clave. El bootstrap solo crea el administrador cuando la tabla de usuarios está vacía. No reutilices estas credenciales fuera del entorno demo.
+
+Puedes ejecutar la semilla por separado, con `backend-ts/.env` configurado:
+
+```bash
+cd backend-ts
+npm run seed:demo
+npm run seed:demo  # Repetir no repone existencias ni duplica compras.
+```
+
+Crea T001/Centro/B001 y T002/Norte/B002, cinco roles locales, cuatro categorías y doce SKU con EAN-13 válidos. Cada sucursal recibe 24 unidades por producto, costos enteros y precios propios (T002: 30 centavos adicionales). Las dos compras usan UUID fijos y pasan por los endpoints autenticados de compra, con un colaborador autorizado: generan promedio, Kardex y asientos balanceados. Las repeticiones conservan stock consumido y precios cambiados posteriormente. Un bloqueo PostgreSQL serializa semillas simultáneas; se necesitan al menos dos conexiones disponibles en el pool. Si ya existe otro economista activo, él autoriza la creación del auditor a través de la misma ruta de gobernanza; no hay bypass de permisos ni escrituras financieras directas.
+
+Para probar Web → pago → tienda:
+
+1. Crea un pedido desde el catálogo y conserva su código. Comprueba que sigue pendiente y aún no descuenta stock.
+2. Con el backend ejecutándose, desde `backend-ts/` confirma por HTTP:
+
+   ```bash
+   npm run webhook:pay -- CODIGO_DEL_PEDIDO
+   # Opcional: indicar el método compatible con el proveedor elegido.
+   npm run webhook:pay -- CODIGO_DEL_PEDIDO YAPE_PLIN
+   ```
+
+3. El CLI consulta el importe exacto en PostgreSQL y envía el webhook autenticado a loopback, con una referencia `SIM-PAY-<timestamp>-<uuid>`. YAPE usa YAPE_PLIN; tarjeta y transferencia usan sus nombres respectivos. Un método incompatible se rechaza. Imprime HTTP y JSON; no actualiza el estado por SQL. También está bloqueado en producción.
+4. Abre «Seguir mi pedido ahora»: debe mostrar pago confirmado y stock separado. Revisa el pedido desde la sucursal en Android, prepara el recojo y concilia Kardex/asiento con el economista. El simulador no realiza un cobro bancario real.
+
+Validaciones adicionales:
+
+```bash
+# Prueba aislada del ciclo LAN con servidores TCP temporales y dependencias simuladas.
+node --test scripts/lan-runtime.test.mjs
+# Backend: además verifica la semilla repetida y el CLI contra PostgreSQL/HTTP reales.
+cd backend-ts
+npm run build
+npm test  # Requiere TEST_DATABASE_URL desechable exportada.
+```
+
+La prueba de scripts usa puertos efímeros y no configura el PostgreSQL del equipo. La validación automática no sustituye comprobar físicamente conectividad Wi-Fi, firewall y la aplicación en un Android real.

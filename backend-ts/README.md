@@ -33,8 +33,8 @@ Al iniciar se verifica que runtime y propietario de migraciones apunten a la mis
 | `DATABASE_MAX_CONNECTIONS`                     | 10, rango 1..1000                                                                 |
 | `JWT_SECRET`                                   | Obligatoria, 32..1024 bytes; sin secreto predeterminado                           |
 | `JWT_ISSUER`, `JWT_AUDIENCE`                   | `retail-erp`, `retail-internal`                                                   |
-| `JWT_TTL_SECONDS`                              | 3600, rango 1..86400                                                              |
-| `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASS` | Solo se exigen si no hay usuarios; contraseña de 12 caracteres y hasta 1024 bytes |
+| `JWT_TTL_SECONDS`                              | 604800, rango 1..2592000                                                              |
+| `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASS` | Solo se exigen si no hay usuarios; contraseña de 8 caracteres y hasta 1024 bytes |
 | `BUSINESS_TIME_ZONE`                           | Solo `America/Lima`                                                               |
 | `CORS_ALLOWED_ORIGINS`                         | Orígenes internos HTTP(S) explícitos, separados por comas                         |
 | `PUBLIC_CORS_ALLOWED_ORIGINS`                  | Lista independiente para tienda web                                               |
@@ -48,7 +48,7 @@ El rol runtime necesita CONNECT/USAGE y DML sobre tablas de negocio. Debe ser di
 
 ## Migraciones y adopción de bases Rust
 
-Las tres migraciones SQL son copias **byte por byte** de las de Rust. Conservan FKs compuestas, inmutabilidad, triggers de stock, protección del economista/último administrador, partida doble diferida y ciclo de pedidos.
+Las tres primeras migraciones SQL son copias **byte por byte** de las de Rust. Conservan FKs compuestas, inmutabilidad, triggers de stock, protección del economista/último administrador, partida doble diferida y ciclo de pedidos.
 
 `src/db/migrator.ts` verifica y aplica todo en una transacción sobre un cliente dedicado, bajo bloqueo de migración y bloqueo contable. Registra SHA-256 en `erp_ts_migrations`. También verifica el SHA-384 y `success` de `_sqlx_migrations`, por lo que adopta migraciones ya aplicadas por SQLx sin volver a ejecutarlas. Cuando aplica una migración nueva deja ambos historiales compatibles. Checksums diferentes, versiones desconocidas o un esquema existente sin historial verificable detienen el arranque; no se marcan tablas preexistentes como migradas a ciegas.
 
@@ -68,7 +68,7 @@ Cada escritura usa un cliente adquirido con `pool.connect()` y `BEGIN/COMMIT/ROL
 
 ## API interna `/api/v2`
 
-Todas las rutas salvo `auth/login` requieren `Authorization: Bearer <JWT>`. Se valida HS256, issuer, audience, expiración, `iat` y `session_version`/actividad en la base en cada petición. La versión también se comprueba dentro de cada escritura. Cambio/reset de contraseña y cambios de actividad revocan sesiones mediante el mismo trigger PostgreSQL.
+Todas las rutas salvo `auth/login`, `auth/google/login` y `auth/google/recover-password` requieren `Authorization: Bearer <JWT>`. Se valida HS256, issuer, audience, expiración, `iat` y `session_version`/actividad en la base en cada petición. La versión también se comprueba dentro de cada escritura. Cambio/reset de contraseña y cambios de actividad revocan sesiones mediante el mismo trigger PostgreSQL.
 
 `X-Store-Id` resuelve permisos locales en rutas globales. En una ruta `/stores/{store_id}/...`, si también se envía el header debe coincidir o devuelve 400. Un colaborador sin asignación/rol activo recibe 403. La respuesta de login conserva `token`, `token_type`, `expires_in`, `user` y `accessible_stores` con `id`, `code`, `name`, `role_id`, `role_name`, `permissions`.
 
@@ -92,9 +92,9 @@ Todas las rutas salvo `auth/login` requieren `Authorization: Bearer <JWT>`. Se v
 
 Los cuerpos y permisos están documentados en [Contrato HTTP v2](../docs/API-v2.md); las pruebas usan los mismos nombres empleados por `mobile/app/erp/`. Las listas paginadas devuelven `{items,total,limit,offset}`, con limit 1..200 y offset 0..1000000. Las fechas `from/to` son inclusivas en Lima; sin fechas se usa el día comercial actual.
 
-`SUPER_ADMIN` opera/administra y lee contabilidad, sin ajustes/cierres manuales. Solo puede crear al primer economista activo. `ECONOMISTA` tiene lectura global, dashboards y herramientas contables; no vende, anula ni administra roles operativos. Los gestores locales no pueden conceder permisos superiores a los propios ni modificar cuentas compartidas protegidas. Los economistas y el último superadministrador están protegidos tanto en API como en triggers.
+`SUPER_ADMIN` es el Administrador General. Sus pantallas efectivas proceden de `global_role_id` o de `global_screens`: `sucursales`, `usuarios`, `finanzas_globales`, `auditoria`. Sin rol ni pantallas explícitas, un administrador nuevo recibe acceso total. La cuenta bootstrap es `is_root_admin=true` y siempre conserva todas las funciones: nadie puede desactivarla, eliminarla, degradarla o asociarla a un rol global. La migración marca como raíz al administrador activo más antiguo en bases existentes. `ECONOMISTA` sigue siendo compatible con la pantalla `finanzas_globales`; sus rutas de gobernanza anteriores permanecen disponibles. Los colaboradores siguen sujetos a su única sucursal activa y no pueden conceder permisos o pantallas que no poseen.
 
-EFECTIVO y MIXTO requieren caja abierta propia (o administración autorizada por super); MIXTO requiere efectivo entre cero y el total. Caja esperada = apertura + efectivo de ventas completadas − gastos de caja. Los pagos de personal tienen libro/asiento propios y no alteran implícitamente la caja POS. Las anulaciones restauran stock con costo histórico y crean el contra-asiento exacto; devolver efectivo exige que la caja original siga abierta y tenga fondos. Los períodos cerrados bloquean efectos nuevos, manteniendo replays ya confirmados.
+EFECTIVO y MIXTO requieren caja abierta propia; MIXTO requiere efectivo entre cero y el total. Caja esperada = apertura + efectivo de ventas completadas − gastos de caja. Los pagos de personal tienen libro/asiento propios y no alteran implícitamente la caja POS. Las anulaciones restauran stock con costo histórico y crean el contra-asiento exacto; devolver efectivo exige que la caja original siga abierta y tenga fondos. Los períodos cerrados bloquean efectos nuevos, manteniendo replays ya confirmados.
 
 ## Canal público `/api/public/v1`
 
@@ -130,6 +130,68 @@ npm run format:check
 
 Las pruebas no omiten integración silenciosamente: sin `TEST_DATABASE_URL`, ésta falla con un mensaje explícito. Cada escenario crea un esquema `ts_test_<UUID>`, inicia HTTP real sobre puerto efímero y elimina solo ese esquema y sus imágenes de prueba al terminar. Nunca usa la base runtime como sustituto. La cuenta de pruebas necesita CREATE SCHEMA; la base debe ser desechable.
 
-La suite cubre dominio/overflow/hash/gobernanza/partida doble, migraciones nuevas/adoptadas/checksums, login/revocación, aislamiento y roles, costo promedio, replays/concurrencia, cajas y arqueo, anulaciones, pagos, dashboards redaccionados, diario/cierre, imágenes, privacidad pública, checkout, webhook, alertas y carreras POS/web. También verifica los SHA-256 de las tres migraciones originales sin depender de prototipos retirados. La prueba `tests/ecosystem-e2e.test.ts` recorre el ciclo empresarial completo por HTTP y PostgreSQL reales; está incluida en `npm test`.
+La suite cubre dominio/overflow/hash/gobernanza/partida doble, migraciones nuevas/adoptadas/checksums, login/revocación, aislamiento y roles, costo promedio, replays/concurrencia, cajas y arqueo, anulaciones, pagos, dashboards redaccionados, diario/cierre, imágenes, privacidad pública, checkout, webhook, alertas y carreras POS/web. También verifica los SHA-256 de las cuatro migraciones anteriores (0001–0004) sin depender de prototipos retirados. La prueba `tests/ecosystem-e2e.test.ts` recorre el ciclo empresarial completo por HTTP y PostgreSQL reales; está incluida en `npm test`.
 
 La consolidación se verifica con build, formato y la suite completa sobre PostgreSQL real. Las pruebas de compatibilidad previas confirmaron adopción SQLx, Argon2/JWT y replays entre implementaciones; su conservación no requiere mantener el prototipo en el repositorio. Los resultados reproducibles actuales se registran en [verificación integral](../docs/VERIFICACION-v2.md).
+
+## Refinamiento de acceso y conexiones
+
+El servidor HTTP usa keep-alive de 65 segundos, timeout de cabeceras de 66 segundos y timeout de recepción de petición de 30 segundos. Android/Desktop comparten un único pool OkHttp de cinco conexiones inactivas durante un máximo de 30 segundos; habilitan recuperación de conexión y consumen/cierran los cuerpos, también en errores. Los timeouts no sustituyen los UUID y cuerpos durables de operaciones idempotentes.
+
+Las rutas `/accounting/global-dashboard`, `/accounting/journal`, `/accounting/periods`, `/accounting/adjustments` y `/accounting/periods/close` exigen la pantalla global `finanzas_globales` (incluye raíz y ECONOMISTA legado). La autorización también se valida en los triggers de ajustes y cierre. `/stores/{store}/dashboard` muestra el desglose completo a estos administradores y a colaboradores con el permiso `dashboard.finanzas_tienda` o la pantalla explícita `finanzas_tienda`. Los administradores sin finanzas mantienen respuestas estructurales sin importes, salvo precios de producto y auditoría autorizada. Los importes siguen siendo centavos enteros seguros respaldados por BIGINT; los ajustes conservan `operation_id` y las fechas America/Lima.
+
+`GET /api/v2/governance/status` requiere sesión. Ante SuperAdmin devuelve solo `{has_active_economista}`; el economista también recibe el objeto `economista` con `id`, `username`, `full_name` e `is_active`, o `null` si falta uno activo.
+
+`GET /api/v2/users` exige la pantalla global `usuarios` o el permiso local `tienda.gestionar_usuarios`. Admite `q`, `store_id` UUID o `unassigned`, `system_role`, `is_active` y paginación. Incluye `is_root_admin`, `global_role_id`, `global_screens`, `has_google_linked`, `google_email` y asignaciones sin sueldos ni hashes. `/auth/me` devuelve `{ user, accessible_stores }` con los mismos datos de acceso y vinculación. Los gestores locales solo ven cuentas y asignaciones de su propia sucursal.
+
+### Bloque 1: sesión y gobernanza
+
+La sesión dura 604800 segundos por defecto (7 días); `JWT_TTL_SECONDS` admite hasta
+2592000 segundos (30 días). Cada solicitud sigue verificando `is_active` y
+`session_version` en PostgreSQL. Cambiar la contraseña o desactivar la cuenta revoca
+sus tokens anteriores.
+
+Los administradores generales y economistas confirman sus operaciones de escritura
+mediante `POST /api/v2/auth/verify-elevation` con `{ "password": "…" }`. La respuesta
+incluye `elevated_until` y `elevation_token`; este último se envía en
+`X-Elevation-Token` durante exactamente 300 segundos. No sirve como token de sesión.
+La contraseña propia se cambia en el endpoint habitual, que ya verifica la actual.
+
+La migración aditiva `0004_governance_and_single_store.sql` conserva los historiales
+y protege al último administrador o economista activo. Si existen varias
+asignaciones activas para una cuenta, la migración se detiene con un mensaje de
+conciliación: hay que desactivar las asignaciones adicionales antes de reintentar.
+No elige ni elimina asignaciones automáticamente. Crear un colaborador con
+`role_id` y contexto de sucursal crea la cuenta y su asignación en una transacción.
+Para trasladarlo, primero desactiva su asignación anterior.
+
+`GET /api/v2/admin/audit-feed` permite al administrador consultar ventas con sus
+costos históricos, inventario, arqueos, gastos de caja, pagos al personal, pedidos web y cambios administrativos. Admite
+`store_id`, `event_type`, `from`, `to`, `limit` y `offset`; las fechas usan días de
+Lima, ambos extremos incluidos. Es estrictamente de lectura. Los economistas y
+sus eventos de gestión no aparecen ante el administrador; gobernanza solo expone
+si falta un economista activo para habilitar su creación inicial.
+
+
+## Arquitectura v2.2
+
+La nueva migración `0005_unified_admin_google_screens.sql` es aditiva. No modifica 0001–0004 y se verifica en ambos historiales de migración. Los cambios de contraseña, actividad, pantallas globales, rol global y vínculo Google revocan sesiones anteriores; editar las pantallas de un rol global revoca las sesiones de sus integrantes. Eliminar un rol deja a sus integrantes sin pantallas globales, evitando recuperar concesiones antiguas.
+
+| Ruta | Acceso y cuerpo |
+| --- | --- |
+| `GET/POST /api/v2/global-roles` | Pantalla `usuarios` y `X-Elevation-Token`, incluso GET. POST `{ name, screens }`. |
+| `PATCH/DELETE /api/v2/global-roles/{id}` | Mismo acceso. PATCH `{ name?, screens? }`. |
+| `POST/PATCH /api/v2/users` / `/users/{id}` | `global_role_id` o `global_screens` para SUPER_ADMIN; son alternativas. `global_role_id: null` desvincula el rol. |
+| `PATCH /api/v2/users/{id}/status` | `{ is_active }`; requiere elevación de cinco minutos para administradores. El raíz nunca puede desactivarse. |
+| `POST /api/v2/auth/google/link` | Sesión propia y `{ id_token }`; sin elevación adicional. 409 si sub/correo ya están vinculados a otra cuenta. |
+| `DELETE /api/v2/auth/google/link` | Desvinculación propia autenticada. |
+| `DELETE /api/v2/users/{id}/google-link` | Pantalla `usuarios` y elevación; revoca el vínculo y sesiones del usuario. |
+| `POST /api/v2/auth/google/login` | Público, `{ id_token }`; exige una cuenta activa ya vinculada por `sub`. Devuelve la misma sesión que login normal (604800 segundos por defecto). |
+| `POST /api/v2/auth/google/recover-password` | Público, `{ id_token, new_password }`; contraseña mínima de ocho caracteres, hash Argon2id y revocación de sesiones. |
+| `PATCH /api/v2/products/{id}/global-price` | Pantalla `sucursales` y elevación, `{ price_cents }`; acción opcional que reemplaza el precio en todas las sucursales configuradas, sin crear configuraciones nuevas. |
+
+`GOOGLE_CLIENT_ID` es opcional: sin él, los intentos de verificar Google responden 503 en español; el acceso por contraseña continúa funcionando. Se valida firma RS256 con el JWKS oficial de Google, audiencia, emisor, expiración y correo verificado. La vinculación y recuperación nunca crean usuarios ni buscan cuentas por correo. Al vincular o desvincular hay que renovar la sesión mediante login, porque cambia `session_version`. Las pruebas usan claves RSA de prueba y verifican firmas reales sin depender de una cuenta Google ni de Internet.
+
+Los roles locales aceptan `screens` en creación/edición, independientemente de `permission_keys`: `pos`, `productos`, `inventario`, `caja`, `personal`, `usuarios`, `roles`, `precios`, `dashboard`, `finanzas_tienda`, `pedidos_web`. Una pantalla habilita sus permisos de acceso; los permisos de acciones adicionales siguen configurándose en `permission_keys`.
+
+`../scripts/start-lan.sh` inicia migraciones y bootstrap al arrancar el backend sin ejecutar semillas. Una base nueva contiene solo el Administrador General configurado en `.env`, sin sucursales, productos ni usuarios demo. Las bases existentes se conservan. La semilla de desarrollo solo se ejecuta manualmente con `npm run seed:demo`.

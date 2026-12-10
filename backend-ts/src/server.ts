@@ -22,8 +22,9 @@ try {
   const server = createApp(config, pool).listen(config.PORT, config.HOST, () =>
     console.log(`ERP v2 listening on ${config.HOST}:${config.PORT}`),
   );
-  server.headersTimeout = 15000;
-  server.requestTimeout = 60000;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
   let closing = false;
   const shutdown = (): void => {
     if (closing) return;

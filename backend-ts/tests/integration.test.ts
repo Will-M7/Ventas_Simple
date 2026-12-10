@@ -59,6 +59,7 @@ async function fixture(t: TestContext) {
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const root = `http://127.0.0.1:${address.port}`;
+  const elevations = new Map<string, string>();
   async function call(
     path: string,
     method = 'GET',
@@ -72,6 +73,7 @@ async function fixture(t: TestContext) {
       headers: {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token && elevations.has(token) ? { 'X-Elevation-Token': elevations.get(token)! } : {}),
         ...(store ? { 'X-Store-Id': store } : {}),
         ...headers,
       },
@@ -84,21 +86,57 @@ async function fixture(t: TestContext) {
     } catch {
       json = result;
     }
+    if (response.ok && json.token && json.user?.system_role !== 'NONE') {
+      const proof = await fetch(root + '/api/v2/auth/verify-elevation', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${json.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: (body as any)?.new_password ?? (body as any)?.password }),
+      });
+      const elevated = (await proof.json()) as any;
+      if (proof.ok) elevations.set(json.token, elevated.elevation_token);
+    }
     return { status: response.status, body: json, headers: response.headers };
   }
   const login = await call('/api/v2/auth/login', 'POST', { username: 'admin', password });
   assert.equal(login.status, 200, JSON.stringify(login.body));
   const token = login.body.token as string;
-  const api = async (path: string, method = 'GET', body?: unknown, store?: string, using = token) =>
+  let operationsToken = token;
+  const api = async (path: string, method = 'GET', body?: unknown, store?: string, using = operationsToken) =>
     call('/api/v2' + path, method, body, using, store);
   const create = async (path: string, body: unknown, store?: string) => {
-    const result = await api(path, 'POST', body, store);
+    const structural =
+      path === '/stores' ||
+      path === '/products' ||
+      path === '/users' ||
+      path.includes('/roles') ||
+      path.includes('/assignments') ||
+      path.startsWith('/governance/');
+    const result = await api(path, 'POST', body, store, structural ? token : operationsToken);
     assert.equal(result.status, 201, JSON.stringify(result.body));
     return result.body;
   };
   const store = await create('/stores', { code: 'A', name: 'Centro', receipt_series: 'B001' }),
     other = await create('/stores', { code: 'B', name: 'Norte', receipt_series: 'B002' });
   const product = await create('/products', { sku: 'SKU', name: 'Producto' });
+  const operatorUser = await create('/users', {
+    username: 'operator',
+    full_name: 'Operador autorizado',
+    password,
+  });
+  const operatorRole = await create(
+    `/stores/${store.id}/roles`,
+    {
+      name: 'Operador',
+      permission_keys: (await rows(pool, 'SELECT key FROM permissions ORDER BY key')).map((p) => p.key),
+    },
+    store.id,
+  );
+  await create(
+    `/stores/${store.id}/assignments`,
+    { user_id: operatorUser.id, role_id: operatorRole.id },
+    store.id,
+  );
+  operationsToken = (await call('/api/v2/auth/login', 'POST', { username: 'operator', password })).body.token;
   const configured = await api(
     `/stores/${store.id}/products/${product.id}`,
     'PUT',
@@ -182,6 +220,8 @@ async function fixture(t: TestContext) {
     api,
     create,
     token,
+    elevation: elevations.get(token)!,
+    operationsToken,
     store,
     other,
     product,
@@ -198,10 +238,10 @@ async function fixture(t: TestContext) {
 test('migrations adopt verified SQLx history, repeat safely, reject checksum changes, and preserve triggers', async (t) => {
   const f = await fixture(t);
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 3);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
   await f.pool.query('DELETE FROM erp_ts_migrations');
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 3);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
   await f.pool.query("UPDATE erp_ts_migrations SET checksum=repeat('0',64) WHERE version=1");
   await assert.rejects(migrate(f.pool), /Checksum/);
   const constraints = await rows(
@@ -230,13 +270,19 @@ test('real health, exact login response, strict input, revocation and forged JWT
     { algorithm: 'HS256', issuer: f.config.JWT_ISSUER, audience: f.config.JWT_AUDIENCE, expiresIn: 3600 },
   );
   assert.equal((await f.api('/stores', 'GET', undefined, undefined, malformed)).status, 401);
-  const changed = await f.api('/auth/change-password', 'POST', {
-    current_password: password,
-    new_password: 'new-test-password-123',
-  });
+  const changed = await f.api(
+    '/auth/change-password',
+    'POST',
+    {
+      current_password: password,
+      new_password: 'new-test-password-123',
+    },
+    undefined,
+    f.token,
+  );
   assert.equal(changed.status, 200);
   assert.equal(changed.body.user.session_version, f.login.body.user.session_version + 1);
-  assert.equal((await f.api('/stores')).status, 401);
+  assert.equal((await f.api('/stores', 'GET', undefined, undefined, f.token)).status, 401);
   assert.equal((await f.api('/stores', 'GET', undefined, undefined, changed.body.token)).status, 200);
 });
 test('multi-store isolation, role limits, missing context and transactional session revalidation', async (t) => {
@@ -261,7 +307,13 @@ test('multi-store isolation, role limits, missing context and transactional sess
   );
   assert.equal(reset.status, 200);
   assert.equal((await f.api('/products', 'GET', undefined, f.store.id, u.token)).status, 401);
-  const last = await f.api(`/users/${f.login.body.user.id}/status`, 'PATCH', { is_active: false });
+  const last = await f.api(
+    `/users/${f.login.body.user.id}/status`,
+    'PATCH',
+    { is_active: false },
+    undefined,
+    f.token,
+  );
   assert.equal(last.status, 409);
 });
 test('economist governance, protection and dynamic grants/assignment overrides', async (t) => {
@@ -470,7 +522,8 @@ test('staff payments and finance-redacted dashboards, accounting journal and clo
   assert.equal(operational.status, 200);
   assert.equal(operational.body.cogs_cents, undefined);
   assert.equal(operational.body.inventory_valuation_cents, undefined);
-  const global = await f.api('/accounting/global-dashboard');
+  const econ = await f.economist();
+  const global = await f.api('/accounting/global-dashboard', 'GET', undefined, undefined, econ.token);
   assert.equal(global.status, 200, JSON.stringify(global.body));
   assert.equal(global.body.by_store.length, 2);
   assert.equal(global.body.staff_payments_cents, 1000);
@@ -479,23 +532,22 @@ test('staff payments and finance-redacted dashboards, accounting journal and clo
       .status,
     403,
   );
-  const econ = await f.economist(),
-    adjustment = {
-      operation_id: randomUUID(),
-      store_id: f.store.id,
-      description: 'Regularización',
-      lines: [
-        { account_code: '101', account_name: 'Caja', debit_cents: 100 },
-        { account_code: '104', account_name: 'Banco', credit_cents: 100 },
-      ],
-    };
+  const adjustment = {
+    operation_id: randomUUID(),
+    store_id: f.store.id,
+    description: 'Regularización',
+    lines: [
+      { account_code: '101', account_name: 'Caja', debit_cents: 100 },
+      { account_code: '104', account_name: 'Banco', credit_cents: 100 },
+    ],
+  };
   const entry = await f.api('/accounting/adjustments', 'POST', adjustment, undefined, econ.token);
   assert.equal(entry.status, 201, JSON.stringify(entry.body));
   assert.equal(
     (await f.api('/accounting/adjustments', 'POST', adjustment, undefined, econ.token)).status,
     200,
   );
-  const journal = await f.api('/accounting/journal');
+  const journal = await f.api('/accounting/journal', 'GET', undefined, undefined, econ.token);
   assert.equal(journal.status, 200);
   assert.ok(journal.body.items.some((e: any) => e.id === entry.body.id && e.lines.length === 2));
   const month = new Intl.DateTimeFormat('en-CA', {
@@ -522,7 +574,12 @@ test('private images use real decoding, multipart field validation and public al
       .toBuffer();
   const upload = await fetch(f.root + `/api/v2/products/${f.product.id}/image`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${f.token}`, 'X-Store-Id': f.store.id, 'Content-Type': 'image/png' },
+    headers: {
+      Authorization: `Bearer ${f.token}`,
+      'X-Elevation-Token': f.elevation,
+      'X-Store-Id': f.store.id,
+      'Content-Type': 'image/png',
+    },
     body: new Uint8Array(png),
   });
   assert.equal(upload.status, 200, await upload.clone().text());
@@ -538,7 +595,7 @@ test('private images use real decoding, multipart field validation and public al
     (
       await fetch(f.root + `/api/v2/products/${f.product.id}/image`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${f.token}` },
+        headers: { Authorization: `Bearer ${f.token}`, 'X-Elevation-Token': f.elevation },
         body: form,
       })
     ).status,
@@ -724,7 +781,7 @@ test('CORS channels are separate, real socket IP limits ignore forwarded headers
   );
   const fraction = await fetch(f.root + `/api/v2/stores/${f.store.id}/cash-sessions/open`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${f.operationsToken}`, 'Content-Type': 'application/json' },
     body: '{"opening_amount_cents":1.00000000000000001}',
   });
   assert.equal(fraction.status, 400);
@@ -806,4 +863,551 @@ test('expired payment and expire-stale persist lifecycle changes and alerts with
   assert.equal(await scalar(f.pool, 'SELECT status FROM web_orders WHERE id=$1', [second.id]), 'EXPIRADO');
   assert.equal(await f.stock(), 3);
   assert.equal(await scalar(f.pool, 'SELECT count(*) FROM sales'), 0);
+});
+
+test('root administrator has unified global accounting and full store financial dashboards', async (t) => {
+  const f = await fixture(t);
+  await f.purchase(5, 800);
+  for (const path of ['/accounting/global-dashboard', '/accounting/journal', '/accounting/periods']) {
+    assert.equal((await f.api(path, 'GET', undefined, undefined, f.token)).status, 200);
+    assert.equal((await f.api(path, 'GET', undefined, f.store.id, f.operationsToken)).status, 403);
+  }
+  const dashboard = await f.api(`/stores/${f.store.id}/dashboard`, 'GET', undefined, f.store.id, f.token);
+  assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.body.inventory_valuation_cents, 4000);
+  assert.equal(dashboard.body.net_sales_cents, 0);
+  assert.equal(dashboard.body.net_profit_cents, 0);
+  assert.equal(dashboard.body.store_id, f.store.id);
+  const input = {
+    operation_id: randomUUID(),
+    store_id: f.store.id,
+    description: 'Ajuste raíz',
+    lines: [
+      { account_code: '100', account_name: 'Caja', debit_cents: 1 },
+      { account_code: '300', account_name: 'Capital', credit_cents: 1 },
+    ],
+  };
+  assert.equal((await f.api('/accounting/adjustments', 'POST', input, undefined, f.token)).status, 201);
+  assert.equal((await f.api('/accounting/adjustments', 'POST', input, undefined, f.token)).status, 200);
+  assert.equal(
+    (await f.api('/accounting/periods/close', 'POST', { year_month: '2026-12' }, undefined, f.token)).status,
+    200,
+  );
+});
+
+test('global user directory filters paginate, include supreme roles and redact private/cross-store assignment fields', async (t) => {
+  const f = await fixture(t);
+  const econ = await f.economist();
+  const u = await f.collaborator('ana', ['productos.ver']);
+  const idle = await f.create('/users', { username: 'unassigned', full_name: 'Sin asignación', password });
+  const secondRole = await f.create(
+    `/stores/${f.other.id}/roles`,
+    { name: 'Second', permission_keys: ['productos.ver'] },
+    f.other.id,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.other.id}/assignments`,
+        'POST',
+        { user_id: u.user.id, role_id: secondRole.id },
+        f.other.id,
+        f.token,
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.store.id}/assignments/${u.assignment.id}`,
+        'PATCH',
+        { is_active: false },
+        f.store.id,
+        f.token,
+      )
+    ).status,
+    200,
+  );
+  await f.create(
+    `/stores/${f.other.id}/assignments`,
+    { user_id: u.user.id, role_id: secondRole.id },
+    f.other.id,
+  );
+  const get = (query: string, token = f.token) => f.api('/users' + query, 'GET', undefined, undefined, token);
+  assert.equal((await get('', econ.token)).status, 403);
+  for (const token of [f.token]) {
+    const all = await get('', token);
+    assert.equal(all.status, 200);
+    assert.ok(all.body.items.some((r: any) => r.id === f.login.body.user.id));
+    assert.equal(
+      all.body.items.some((r: any) => r.id === econ.user.id),
+      true,
+    );
+    const ana = all.body.items.find((r: any) => r.id === u.user.id);
+    assert.equal(ana.assignments.length, 2);
+    assert.deepEqual(
+      Object.keys(ana).sort(),
+      [
+        'id',
+        'username',
+        'full_name',
+        'system_role',
+        'is_active',
+        'created_at',
+        'assignments',
+        'is_root_admin',
+        'global_screens',
+        'global_role_id',
+        'has_google_linked',
+        'google_email',
+      ].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(ana.assignments[0]).sort(),
+      ['assignment_id', 'store_id', 'store_code', 'store_name', 'role_id', 'role_name', 'is_active'].sort(),
+    );
+    const q = await get('?q=ANA', token);
+    assert.equal(q.body.total, 1);
+    assert.equal(q.body.items[0].id, u.user.id);
+    const economists = (await get('?system_role=ECONOMISTA', token)).body.items;
+    assert.deepEqual(
+      economists.map((u: any) => u.id),
+      [econ.user.id],
+    );
+    assert.ok((await get('?store_id=unassigned', token)).body.items.some((r: any) => r.id === idle.id));
+    assert.ok(!(await get('?store_id=unassigned', token)).body.items.some((r: any) => r.id === u.user.id));
+    const byStore = await get('?store_id=' + f.other.id, token);
+    assert.equal(byStore.body.total, 1);
+    assert.equal(byStore.body.items[0].id, u.user.id);
+    const first = await get('?limit=1&offset=0', token),
+      second = await get('?limit=1&offset=1', token);
+    assert.equal(first.body.items.length, 1);
+    assert.notEqual(first.body.items[0].id, second.body.items[0].id);
+    assert.equal(first.body.total, all.body.total);
+  }
+  assert.equal(
+    (
+      await f.api(
+        '/users',
+        'POST',
+        { username: 'denied', full_name: 'Denied', password },
+        undefined,
+        econ.token,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/users/${econ.user.id}/reset-password`,
+        'POST',
+        { new_password: password },
+        undefined,
+        f.token,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await f.api(`/users/${idle.id}/status`, 'PATCH', { is_active: false }, undefined, f.token)).status,
+    200,
+  );
+  assert.equal((await get('?is_active=false')).body.items[0].id, idle.id);
+  for (const query of [
+    '?store_id=invalid',
+    '?system_role=ADMIN',
+    '?is_active=yes',
+    '?limit=0',
+    '?offset=1000001',
+  ])
+    assert.equal((await get(query)).status, 400, query);
+  const manager = await f.collaborator('directory-manager', ['tienda.gestionar_usuarios']);
+  const local = await f.api('/users', 'GET', undefined, f.store.id, manager.token);
+  assert.equal(local.status, 200);
+  assert.ok(!local.body.items.some((r: any) => r.id === idle.id));
+  assert.ok(local.body.items.every((r: any) => r.assignments.every((a: any) => a.store_id === f.store.id)));
+  assert.equal(
+    (await f.api('/users?store_id=' + f.other.id, 'GET', undefined, f.store.id, manager.token)).status,
+    403,
+  );
+  assert.equal(
+    (await f.api('/users?store_id=unassigned', 'GET', undefined, f.store.id, manager.token)).status,
+    403,
+  );
+});
+
+test('five-minute elevation is password verified, purpose bound, session bound and cannot replace a login', async (t) => {
+  const f = await fixture(t);
+  assert.equal(f.config.JWT_TTL_SECONDS, 604800);
+  assert.equal(loadConfig({ ...f.config, JWT_TTL_SECONDS: '2592000' } as any).JWT_TTL_SECONDS, 2592000);
+  assert.throws(() => loadConfig({ ...f.config, JWT_TTL_SECONDS: '2592001' } as any));
+  const denied = await f.call(
+    '/api/v2/stores',
+    'POST',
+    { code: 'DENIED', name: 'Rechazada', receipt_series: 'D001' },
+    f.token,
+    undefined,
+    { 'X-Elevation-Token': '' },
+  );
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'elevation_required');
+  const badPassword = await f.api(
+    '/auth/verify-elevation',
+    'POST',
+    { password: 'wrong-password' },
+    undefined,
+    f.token,
+  );
+  assert.equal(badPassword.status, 403);
+  assert.equal((await f.api('/stores', 'GET', undefined, undefined, f.token)).status, 200);
+  const proof = await f.api('/auth/verify-elevation', 'POST', { password }, undefined, f.token);
+  assert.equal(proof.status, 200);
+  const claims = jwt.decode(proof.body.elevation_token) as jwt.JwtPayload;
+  assert.equal(claims.exp! - claims.iat!, 300);
+  assert.equal(new Date(proof.body.elevated_until).getTime(), claims.exp! * 1000);
+  assert.equal((await f.api('/stores', 'GET', undefined, undefined, proof.body.elevation_token)).status, 401);
+  const mutation = (elevation: string, bearer = f.token) =>
+    f.call(
+      '/api/v2/stores',
+      'POST',
+      { code: randomUUID().slice(0, 10), name: 'Validación', receipt_series: 'V001' },
+      bearer,
+      undefined,
+      { 'X-Elevation-Token': elevation },
+    );
+  assert.equal((await mutation(f.token)).status, 403);
+  const expired = jwt.sign(
+    { ...claims, iat: claims.iat! - 301, exp: claims.exp! - 301 },
+    f.config.JWT_SECRET,
+    { algorithm: 'HS256' },
+  );
+  assert.equal((await mutation(expired)).status, 403);
+  const peer = await f.create('/users', {
+    username: 'peer-admin',
+    full_name: 'Par administrador',
+    password,
+    system_role: 'SUPER_ADMIN',
+  });
+  const peerLogin = await f.call('/api/v2/auth/login', 'POST', { username: peer.username, password });
+  assert.equal((await mutation(proof.body.elevation_token, peerLogin.body.token)).status, 403);
+  assert.equal((await mutation(proof.body.elevation_token)).status, 201);
+  const changed = await f.api(
+    '/auth/change-password',
+    'POST',
+    { current_password: password, new_password: 'new-elevation-password' },
+    undefined,
+    f.token,
+  );
+  assert.equal(changed.status, 200);
+  assert.equal((await mutation(proof.body.elevation_token, changed.body.token)).status, 403);
+  assert.equal(
+    (await f.api('/auth/verify-elevation', 'POST', { password }, f.store.id, f.operationsToken)).status,
+    403,
+  );
+});
+
+test('supreme peers can deactivate each other but the last active account survives concurrent requests', async (t) => {
+  const f = await fixture(t);
+  const first = f.login.body.user.id;
+  const econ = await f.economist();
+  assert.equal((await f.api(`/users/${first}`, 'DELETE', undefined, undefined, f.token)).status, 409);
+  const peer = await f.create('/users', {
+    username: 'other-admin',
+    full_name: 'Otro administrador',
+    password,
+    system_role: 'SUPER_ADMIN',
+  });
+  const login = await f.call('/api/v2/auth/login', 'POST', { username: peer.username, password });
+  const results = await Promise.all([
+    f.api(`/users/${peer.id}/status`, 'PATCH', { is_active: false }, undefined, f.token),
+    f.api(`/users/${first}/status`, 'PATCH', { is_active: false }, undefined, login.body.token),
+  ]);
+  assert.equal(results.filter((r) => r.status === 200).length, 1);
+  assert.ok(results.every((r) => [200, 401, 409].includes(r.status)));
+  assert.equal(
+    await scalar(f.pool, "SELECT count(*) FROM users WHERE system_role='SUPER_ADMIN' AND is_active"),
+    1,
+  );
+  const second = await f.api(
+    '/governance/economistas',
+    'POST',
+    { username: 'econ-peer', full_name: 'Par economista', password },
+    undefined,
+    econ.token,
+  );
+  assert.equal(second.status, 201);
+  assert.equal(
+    (
+      await f.api(
+        `/governance/economistas/${second.body.id}/status`,
+        'PATCH',
+        { is_active: false },
+        undefined,
+        econ.token,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/governance/economistas/${second.body.id}/status`,
+        'PATCH',
+        { is_active: true },
+        undefined,
+        econ.token,
+      )
+    ).status,
+    200,
+  );
+  const secondLogin = await f.call('/api/v2/auth/login', 'POST', { username: 'econ-peer', password });
+  const economics = await Promise.all([
+    f.api(
+      `/governance/economistas/${second.body.id}/status`,
+      'PATCH',
+      { is_active: false },
+      undefined,
+      econ.token,
+    ),
+    f.api(
+      `/governance/economistas/${econ.user.id}/status`,
+      'PATCH',
+      { is_active: false },
+      undefined,
+      secondLogin.body.token,
+    ),
+  ]);
+  assert.equal(economics.filter((r) => r.status === 200).length, 1);
+  assert.ok(economics.every((r) => [200, 401, 409].includes(r.status)));
+  assert.equal(
+    await scalar(f.pool, "SELECT count(*) FROM users WHERE system_role='ECONOMISTA' AND is_active"),
+    1,
+  );
+});
+
+test('one active branch is enforced on insert and reactivation; in-branch user creation is atomic', async (t) => {
+  const f = await fixture(t);
+  const user = await f.collaborator('single-store', ['productos.ver']);
+  const role = await f.create(
+    `/stores/${f.other.id}/roles`,
+    { name: 'Destino', permission_keys: ['productos.ver'] },
+    f.other.id,
+  );
+  const assign = () =>
+    f.api(
+      `/stores/${f.other.id}/assignments`,
+      'POST',
+      { user_id: user.user.id, role_id: role.id },
+      f.other.id,
+      f.token,
+    );
+  const rejected = await assign();
+  assert.equal(rejected.status, 409);
+  assert.match(rejected.body.error.message, /Desasígnalo primero/);
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.store.id}/assignments/${user.assignment.id}`,
+        'PATCH',
+        { is_active: false },
+        f.store.id,
+        f.token,
+      )
+    ).status,
+    200,
+  );
+  assert.equal((await assign()).status, 201);
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.store.id}/assignments/${user.assignment.id}`,
+        'PATCH',
+        { is_active: true },
+        f.store.id,
+        f.token,
+      )
+    ).status,
+    409,
+  );
+  const login = await f.call('/api/v2/auth/login', 'POST', { username: user.user.username, password });
+  assert.deepEqual(
+    login.body.accessible_stores.map((s: any) => s.id),
+    [f.other.id],
+  );
+  const created = await f.api(
+    '/users',
+    'POST',
+    { username: 'branch-user', full_name: 'Colaborador directo', password, role_id: role.id },
+    f.other.id,
+    f.token,
+  );
+  assert.equal(created.status, 201);
+  assert.equal(
+    await scalar(
+      f.pool,
+      'SELECT count(*) FROM user_store_assignments WHERE user_id=$1 AND store_id=$2 AND is_active',
+      [created.body.id, f.other.id],
+    ),
+    1,
+  );
+  const invalid = await f.api(
+    '/users',
+    'POST',
+    { username: 'rollback-user', full_name: 'No debe guardarse', password, role_id: randomUUID() },
+    f.other.id,
+    f.token,
+  );
+  assert.equal(invalid.status, 404);
+  assert.equal(await scalar(f.pool, "SELECT count(*) FROM users WHERE username='rollback-user'"), 0);
+});
+
+test('admin audit has immutable sale costs, inventory, drawers, Lima filters and no economist identities', async (t) => {
+  const f = await fixture(t);
+  await f.purchase(5, 800);
+  await f.create(
+    `/stores/${f.store.id}/sales`,
+    {
+      operation_id: randomUUID(),
+      payment_method: 'TARJETA',
+      items: [{ product_id: f.product.id, quantity: 2 }],
+    },
+    f.store.id,
+  );
+  const drawer = await f.create(
+    `/stores/${f.store.id}/cash-sessions/open`,
+    { opening_amount_cents: 500 },
+    f.store.id,
+  );
+  await f.create(
+    `/stores/${f.store.id}/cash-sessions/${drawer.id}/expenses`,
+    { amount_cents: 100, category: 'Movilidad', description: 'Traslado' },
+    f.store.id,
+  );
+  await f.create(
+    `/stores/${f.store.id}/staff-payments`,
+    {
+      operation_id: randomUUID(),
+      user_id: (await rows(f.pool, "SELECT id FROM users WHERE username='operator'"))[0]!.id,
+      amount_cents: 100,
+      period_label: 'Prueba',
+      payment_method: 'TARJETA',
+    },
+    f.store.id,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.store.id}/cash-sessions/${drawer.id}/close`,
+        'POST',
+        { declared_cash_cents: 400 },
+        f.store.id,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await f.api(
+        `/stores/${f.store.id}/inventory/adjustments`,
+        'POST',
+        {
+          operation_id: randomUUID(),
+          product_id: f.product.id,
+          quantity_delta: 1,
+          notes: 'Conteo administrativo',
+        },
+        f.store.id,
+        f.token,
+      )
+    ).status,
+    201,
+  );
+  await f.order();
+  const econ = await f.economist();
+  assert.equal((await f.api('/admin/audit-feed', 'GET', undefined, undefined, econ.token)).status, 403);
+  assert.equal(
+    (await f.api('/admin/audit-feed', 'GET', undefined, f.store.id, f.operationsToken)).status,
+    403,
+  );
+  const get = (query = '') => f.api('/admin/audit-feed' + query, 'GET', undefined, undefined, f.token);
+  const all = await get();
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  assert.ok(!JSON.stringify(all.body).includes(econ.user.id));
+  assert.ok(!JSON.stringify(all.body).includes('password_hash'));
+  for (const kind of [
+    'VENTA',
+    'COMPRA',
+    'AJUSTE_INVENTARIO',
+    'APERTURA_CAJA',
+    'CIERRE_CAJA',
+    'ADMINISTRACION',
+    'GASTO_CAJA',
+    'PAGO_PERSONAL',
+    'PEDIDO_WEB',
+  ])
+    assert.ok(
+      all.body.items.some((e: any) => e.event_type === kind),
+      kind,
+    );
+  for (const type of ['GASTO_CAJA', 'PAGO_PERSONAL', 'PEDIDO_WEB']) {
+    const filtered = await get('?event_type=' + type);
+    assert.equal(filtered.status, 200);
+    assert.ok(filtered.body.items.length > 0);
+    assert.ok(filtered.body.items.every((event: any) => event.event_type === type));
+  }
+  const sale = (await get('?event_type=VENTA')).body.items[0];
+  assert.equal(sale.details.items[0].unit_cost_cents, 800);
+  assert.equal(sale.details.items[0].unit_price_cents, 1550);
+  assert.equal(sale.details.items[0].quantity, 2);
+  assert.equal(sale.details.total_cents, 3100);
+  assert.equal(sale.store_name, 'Centro');
+  assert.ok((await get('?store_id=' + f.other.id)).body.items.every((e: any) => e.store_id === f.other.id));
+  const first = await get('?limit=1'),
+    next = await get('?limit=1&offset=1');
+  assert.notEqual(first.body.items[0].id, next.body.items[0].id);
+  assert.equal(first.body.total, all.body.total);
+  assert.equal((await get('?from=2026-02-30')).status, 400);
+  assert.equal((await get('?from=2026-12-04&to=2026-12-03')).status, 400);
+  const before = randomUUID(),
+    inside = randomUUID();
+  await f.pool.query(
+    "INSERT INTO audit_logs(id,actor_user_id,action,target_table,created_at) VALUES($1,$3,'stores.update','stores','2025-01-02T04:59:59Z'),($2,$3,'stores.update','stores','2025-01-02T05:00:00Z')",
+    [before, inside, f.login.body.user.id],
+  );
+  const boundary = await get('?event_type=ADMINISTRACION&from=2025-01-02&to=2025-01-02');
+  assert.ok(boundary.body.items.some((e: any) => e.id === inside));
+  assert.ok(!boundary.body.items.some((e: any) => e.id === before));
+  assert.equal((await f.api('/admin/audit-feed', 'POST', {}, undefined, f.token)).status, 404);
+  await assert.rejects(
+    f.pool.query('DELETE FROM audit_logs WHERE id=$1', [inside]),
+    /inmutable|modific|append|permit/i,
+  );
+});
+
+test('additive migration refuses ambiguous legacy multi-branch assignments without deleting them', async (t) => {
+  const f = await fixture(t);
+  const user = await f.collaborator('legacy-assignment', ['productos.ver']);
+  const role = await f.create(
+    `/stores/${f.other.id}/roles`,
+    { name: 'Legado', permission_keys: [] },
+    f.other.id,
+  );
+  await f.pool.query('DROP INDEX uq_active_user_single_store');
+  await f.pool.query('INSERT INTO user_store_assignments(id,user_id,store_id,role_id) VALUES($1,$2,$3,$4)', [
+    randomUUID(),
+    user.user.id,
+    f.other.id,
+    role.id,
+  ]);
+  await f.pool.query('DELETE FROM erp_ts_migrations WHERE version=4');
+  await f.pool.query('DELETE FROM _sqlx_migrations WHERE version=4');
+  await assert.rejects(migrate(f.pool), /Desasigna las sucursales adicionales/);
+  assert.equal(
+    await scalar(f.pool, 'SELECT count(*) FROM user_store_assignments WHERE user_id=$1 AND is_active', [
+      user.user.id,
+    ]),
+    2,
+  );
 });

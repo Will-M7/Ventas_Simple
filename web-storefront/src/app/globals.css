@@ -1887,3 +1887,14 @@ input[type="radio"] {
     font-size: 11px;
   }
 }
+
+.code-row {
+  flex-wrap: wrap;
+}
+.copy-code {
+  flex-shrink: 0;
+}
+.footer nav a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -3,7 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { type Context, scoped, scope } from './context.js';
-import { requirePermission, write } from '../services/access.js';
+import { requirePermission, write, globalScreen } from '../services/access.js';
 import { audit } from '../services/ledger.js';
 import { normalizeImage, persistImage, removeImage, readImage } from '../services/images.js';
 import { scalar, jsonRows, one } from '../db/index.js';
@@ -124,6 +124,26 @@ export function catalogRoutes(r: Router, c: Context): void {
         s,
         'productos.editar_global',
       ),
+    );
+  });
+  r.patch('/products/:product_id/global-price', sc, async (req, res) => {
+    const s = scope(req),
+      id = uuid.parse(req.params.product_id);
+    globalScreen(s.actor, 'sucursales');
+    const input = z.object({ price_cents: cents }).strict().parse(req.body);
+    res.json(
+      await write(c.pool, s.actor, async (tx) => {
+        await one(tx, 'SELECT id FROM products WHERE id=$1 FOR UPDATE', [id]);
+        const changed = await tx.query(
+          'UPDATE store_products SET sale_price_cents=$2 WHERE product_id=$1 RETURNING store_id',
+          [id, input.price_cents],
+        );
+        await audit(tx, s.actor.id, null, 'products.global_price', 'products', id, {
+          price_cents: input.price_cents,
+          updated_stores: changed.rowCount,
+        });
+        return { product_id: id, price_cents: input.price_cents, updated_stores: changed.rowCount };
+      }),
     );
   });
   r.put('/stores/:store_id/products/:product_id', sc, async (req, res) => {

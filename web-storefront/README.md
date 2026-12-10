@@ -61,3 +61,21 @@ La compilación usa Webpack, compatible con entornos donde los procesos auxiliar
 Las pruebas unitarias cubren dinero exacto, desbordamientos, teléfonos y claves de aislamiento. Las pruebas de navegador arrancan el build en 3000 y una API pública de prueba en 3001; ambos puertos deben estar libres. Cubren móvil y escritorio, selección y aislamiento de sucursal, stock agotado, pérdida de respuesta **después** de crear el pedido, replay con cuerpo idéntico, confirmación y seguimiento. Las capturas se guardan en `test-results/`. Esta suite comprueba el frontend con el contrato público; no sustituye las pruebas de transacciones y persistencia del backend real.
 
 Documentación consultada: [Next.js App Router](https://nextjs.org/docs/app), [instalación de Tailwind](https://tailwindcss.com/docs/installation/framework-guides/nextjs).
+
+Para ejecutar Chromium mientras un backend real ocupa 3001, usa puertos de fixture separados y construye con su URL (sin cambiar `.env.local`):
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:3101 npm run build
+E2E_API_PORT=3101 E2E_WEB_PORT=3100 npm run test:e2e
+# Reconstruir con la URL real antes de usar normalmente la tienda:
+npm run build
+```
+
+El botón «Seguir mi pedido ahora» recupera teléfono y código del comprobante guardado en ese navegador; el teléfono no viaja en parámetros URL. El pie muestra los datos de sucursal recibidos de la API y permite seguimiento o cambio de sucursal. La copia del código y el UUID del checkout tienen compatibilidad con HTTP LAN en Android.
+
+
+## Separación por sucursal · v2.2
+
+Catálogo, categorías y creación de pedidos usan rutas públicas con el identificador de la sucursal seleccionada. Carritos y solicitudes pendientes se guardan por origen de API y sucursal. Las páginas de catálogo y pago reinician su estado al cambiar ese identificador; una respuesta de pedido de otra sucursal se rechaza y conserva la solicitud pendiente para su conciliación.
+
+`tests/branch-isolation.test.ts` verifica rutas, precios, cantidades, almacenamiento y rechazo de comprobantes ajenos. Playwright comprueba en vistas de escritorio y móvil dos catálogos distintos, el mismo producto con precio y stock diferentes, el límite de compra, un pedido en la segunda sucursal y la conservación del carrito de la primera. Las respuestas de prueba pertenecen exclusivamente a la suite de pruebas.

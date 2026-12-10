@@ -4,7 +4,8 @@ import coil.ImageLoader
 import com.example.sistema_tienda.data.local.UserPreferencesManager
 import com.example.sistema_tienda.data.remote.ApiFactory
 class AppContainer private constructor(context: Context) {
-    val api = ApiFactory.create(UserPreferencesManager(context.applicationContext))
+    val preferences = UserPreferencesManager(context.applicationContext)
+    val api = ApiFactory.create(preferences)
     val images = ImageLoader.Builder(context.applicationContext).okHttpClient(api.http).build()
     companion object {
         @Volatile private var instance: AppContainer? = null

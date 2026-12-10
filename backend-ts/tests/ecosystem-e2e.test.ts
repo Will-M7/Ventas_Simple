@@ -51,7 +51,7 @@ test(
     });
     await migrate(pool);
     await bootstrap(pool, config);
-    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 3);
+    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
     const server = createApp(config, pool).listen(0, '127.0.0.1');
     t.after(async () => {
       server.closeIdleConnections();
@@ -63,6 +63,7 @@ test(
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const root = `http://127.0.0.1:${address.port}`;
+    const elevations = new Map<string, string>();
     async function call(
       path: string,
       method = 'GET',
@@ -77,14 +78,25 @@ test(
         headers: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(token && elevations.has(token) ? { 'X-Elevation-Token': elevations.get(token)! } : {}),
           ...(store ? { 'X-Store-Id': store } : {}),
           ...extra,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+      const result = (await response.json()) as Record<string, any>;
+      if (response.ok && result.token && result.user?.system_role !== 'NONE') {
+        const proof = await fetch(root + '/api/v2/auth/verify-elevation', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${result.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        });
+        const elevated = (await proof.json()) as any;
+        if (proof.ok) elevations.set(result.token, elevated.elevation_token);
+      }
       return {
         status: response.status,
-        body: (await response.json()) as Record<string, any>,
+        body: result,
         headers: response.headers,
       };
     }
@@ -122,6 +134,8 @@ test(
       'productos.ver',
       'inventario.ver',
       'inventario.ver_kardex',
+      'inventario.ingresar_compra',
+      'tienda.gestionar_precios',
       'pos.vender',
       'pos.ver_pedidos_web',
       'caja.abrir_cerrar',
@@ -149,7 +163,7 @@ test(
     const product = await create(admin.token, '/products', { sku: 'E2E-001', name: 'Producto integral E2E' });
     status(
       await api(
-        admin.token,
+        cashier.token,
         base + `/products/${product.id}`,
         'PUT',
         { sale_price_cents: 1550, min_stock: 1, is_available_web: true },
@@ -158,7 +172,7 @@ test(
       200,
     );
     const inventory = async () => {
-      const result = status(await api(admin.token, base + '/products', 'GET', undefined, store.id), 200);
+      const result = status(await api(cashier.token, base + '/products', 'GET', undefined, store.id), 200);
       return result.items.find(
         (p: Record<string, unknown>) => p.product_id === product.id || p.id === product.id,
       );
@@ -169,7 +183,7 @@ test(
         [2, 1000, 880, 5],
       ]) {
         const purchase = await create(
-          admin.token,
+          cashier.token,
           base + '/inventory/purchases',
           {
             operation_id: randomUUID(),
@@ -184,7 +198,7 @@ test(
       assert.equal(item.stock, 5);
       assert.equal(item.average_cost_cents, 880);
       const kardex = status(
-        await api(admin.token, base + '/inventory/kardex', 'GET', undefined, store.id),
+        await api(cashier.token, base + '/inventory/kardex', 'GET', undefined, store.id),
         200,
       );
       assert.equal(kardex.items.length, 2);

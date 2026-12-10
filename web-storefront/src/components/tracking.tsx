@@ -281,7 +281,7 @@ export function Tracking() {
           </section>
         </div>
       </main>
-      <Footer />
+      <Footer store={order?.store} />
     </>
   );
 }
