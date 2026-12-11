@@ -89,7 +89,7 @@ export async function createOrder(
     }
     const products = await rows(
       tx,
-      'SELECT p.id,p.name,sp.sale_price_cents,sp.stock FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND p.id=ANY($2) AND p.is_active AND sp.is_available_web ORDER BY p.id',
+      'SELECT p.id,p.name,sp.sale_price_cents,sp.stock FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND p.id=ANY($2) AND p.is_active AND sp.is_active AND sp.is_available_web ORDER BY p.id',
       [store, input.items.map((i) => i.product_id)],
     );
     if (products.length !== input.items.length)
@@ -265,7 +265,7 @@ export async function confirmPayment(
       if (!items.length) throw conflict('Pedido sin ítems');
       const locked = await rows(
           tx,
-          'SELECT sp.product_id,p.sku,sp.stock,sp.average_cost_cents,p.is_active,sp.is_available_web FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND sp.product_id=ANY($2) ORDER BY sp.product_id FOR UPDATE OF sp',
+          'SELECT sp.product_id,p.sku,sp.stock,sp.average_cost_cents,(p.is_active AND sp.is_active) AS is_active,sp.is_available_web FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND sp.product_id=ANY($2) ORDER BY sp.product_id FOR UPDATE OF sp',
           [store, items.map((i) => i.product_id)],
         ),
         byProduct = new Map(locked.map((st) => [st.product_id, st]));

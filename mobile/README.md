@@ -1,4 +1,4 @@
-# Clientes internos v2.2 — Android y Desktop
+# Clientes internos v2.3 — Android y Desktop
 
 Los dos clientes internos consumen el contrato TypeScript/Express/PostgreSQL de `backend-ts/` bajo `/api/v2/`. Configura en el login la raíz del servidor, por ejemplo `http://192.168.1.20:3001/` o `https://erp.example/`. Una IP sin puerto usa `3001`. El emulador Android puede usar `http://10.0.2.2:3001/`. La prueba de conexión consulta `/health`; no guarda credenciales ni cambia el servidor hasta ingresar.
 
@@ -28,9 +28,9 @@ Un contador de generación protege contra `401` tardíos de logins anteriores, i
 
 Las pantallas y acciones dependen de `PermissionChecker`, las pantallas globales recibidas y los permisos de la sucursal. `SUPER_ADMIN` con `finanzas_globales` y el Administrador Principal tienen acceso al consolidado, diario, ajustes, cierres y desglose financiero por sucursal. `is_root_admin` identifica la cuenta protegida: la interfaz oculta su desactivación y cambios de funciones. Los administradores mantienen separados los permisos de gestión y las operaciones de POS/caja. Las cuentas `ECONOMISTA` anteriores se presentan como Administrador General con Finanzas.
 
-- **POS y ventas:** catálogo buscable y paginado, código exacto por escáner, carrito persistido, EFECTIVO/YAPE_PLIN/TARJETA/TRANSFERENCIA/MIXTO. Efectivo y mixto requieren la caja propia abierta; un acceso directo lleva a abrirla. El componente mixto se valida entre cero y el total. El vuelto se calcula en centavos y no se envía como precio al backend. Ventas admite fechas y anulación autorizada.
+- **POS y ventas:** catálogo buscable y paginado, código exacto por escáner, carrito persistido, EFECTIVO/YAPE_PLIN/TARJETA/TRANSFERENCIA/MIXTO. Efectivo y mixto requieren la caja propia abierta; la tarjeta de inicio de turno permite abrirla sin salir de POS. El componente mixto se valida entre cero y el total. El vuelto se calcula en centavos y no se envía como precio al backend. Ventas admite fechas y anulación autorizada.
 - **Cajas:** apertura, cajas activas propias y las visibles por historial, gastos, cierre con efectivo declarado y resultado del arqueo. El esperado/diferencia definitivos son los devueltos al cerrar; el valor almacenado de una caja abierta no sustituye ese cálculo. Solo el dueño o el superadministrador ve las acciones sobre una caja ajena.
-- **Catálogo:** productos configurados/no configurados, alta/edición global, categoría, actividad, precio/stock mínimo/visibilidad web locales. El alta guarda primero el producto y abre la subida de imagen si tiene permiso; la imagen tiene un reintento independiente de hasta 5 MiB JPEG/PNG/WebP. Editar precio no modifica existencias ni costo.
+- **Catálogo:** productos configurados/no configurados, alta/edición global, categoría, actividad, precio/stock mínimo/visibilidad web locales. El modal completo guarda producto, precios y stock inicial; después carga la foto opcional JPEG/PNG/WebP de hasta 5 MiB, conservando la operación para reintentar. Editar precio no modifica existencias ni costo.
 - **Inventario:** compra con varias líneas y costo unitario exacto, ajustes con motivo, Kardex paginado con fechas/producto/movimiento. Compras y ajustes conservan su UUID de operación para reintentar.
 - **Pedidos web:** estado, búsqueda y paginación, expiración de vencidos, cancelación pendiente y avance a listo/entregado. La confirmación manual exige permiso de vender, referencia externa y medio digital, y conserva `operation_id`. Un pedido pagado se cancela anulando su venta vinculada, no cambiando arbitrariamente el estado.
 - **Administración:** alta/edición de sucursales, primer economista por superadministrador (el backend valida la excepción), usuarios/estado/reset, asignaciones con overrides anulables y roles con casillas para ocho pantallas del sistema. Un administrador local solo puede marcar permisos que posee. Retirar un rol respeta la eliminación/desactivación decidida por la API.
@@ -79,7 +79,7 @@ Los detalles administrativos abren contexto de sucursal explícito; no son una p
 
 `HttpPool` es compartido por ApiFactory, ErpClient, DesktopApi y descargas privadas. Usa `ConnectionPool(5, 30, TimeUnit.SECONDS)` y `retryOnConnectionFailure(true)`, antes del keep-alive de 65 segundos de Node. Las respuestas se consumen y cierran con `use`. Login y lecturas pueden recuperar conexiones cerradas; las escrituras con UUID durable conservan cuerpo/referencia. Las mutaciones sin idempotencia se marcan `isOneShot` para impedir que una recuperación de transporte las duplique automáticamente. Un resultado incierto conserva las reglas de conciliación ya existentes.
 
-Las pruebas verifican las cinco pantallas del raíz, restricciones de roles globales, las once pantallas locales y los límites de cuatro/cinco destinos, contraseña de ocho caracteres, contratos de Google, conservación de permisos parciales al editar roles y recuperación de conexiones. La compilación no sustituye un ensayo con lectores, impresoras y huella en dispositivos físicos.
+Las pruebas verifican las cinco pantallas del raíz, restricciones de roles globales, las diez pantallas locales y los límites de cuatro/cinco destinos, contraseña de ocho caracteres, contratos de Google, conservación de permisos parciales al editar roles y recuperación de conexiones. La compilación no sustituye un ensayo con lectores, impresoras y huella en dispositivos físicos.
 
 ## Paso 2 · Organización operativa y UX
 
@@ -189,3 +189,31 @@ Las pruebas de acceso están en `AccessV22Test.kt`, las de navegación en `Works
 ```bash
 ./gradlew :app:androidApp:assembleDebug :app:androidApp:testDebugUnitTest :app:desktopApp:compileKotlin :app:desktopApp:test --no-configuration-cache
 ```
+
+
+## Actualización v2.3
+
+Esta actualización modifica únicamente los clientes; usa el backend v2.3 y su migración 0006 ya preparada. Los archivos de backend y las migraciones se verificaron sin cambios durante este trabajo.
+
+La URL y la sesión completa (JWT, vencimiento, usuario y sucursal) se leen antes de componer la primera pantalla. `UserPreferencesManager.write` usa `commit()` síncrono; la preferencia de huella y sus datos cifrados usan el mismo almacenamiento. El inicio de una actividad nueva prepara el bloqueo de entrada sin cerrar ni reemplazar la sesión. No se persiste el desbloqueo ni el token temporal de elevación.
+
+Al restaurar una sesión SUPER_ADMIN vigente aparece **Desbloqueo rápido**, con nombre, contraseña y cambio de cuenta. Con huella habilitada se abre automáticamente BiometricPrompt y queda disponible la alternativa por contraseña. La verificación consulta al servidor y actualiza los permisos sin extender el vencimiento guardado del JWT. La elevación conserva sus 300 segundos. Un colaborador NONE restaura su sucursal directamente, sin huella. Una sesión vencida o revocada vuelve al login.
+
+Usuarios tiene dos botones de igual ancho/altura: **Usuarios** y **Administradores**. La primera vista filtra únicamente colaboradores por sucursal/estado y crea cuentas NONE junto con su asignación a una sucursal y rol. La segunda lista SUPER_ADMIN, incluido el conectado, crea administradores y contiene el acceso a Roles Globales. Una tarjeta compacta muestra identidad, rol/sucursal, estado y un solo **Ver más**. La ficha y sus acciones se abren en modales. Se mantienen el mínimo de ocho caracteres y la protección de la cuenta raíz.
+
+**Inventario y Catálogo** reúne consulta, alta, edición, marca, categoría, foto, precio/visibilidad web y ajustes de stock. Sucursales → Productos utiliza el mismo formulario. El nombre se convierte a mayúsculas, el código de barras es obligatorio (3–64 caracteres) y la descripción conserva su formato. La categoría puede seleccionarse o crearse al guardar. El formulario nuevo solicita costo, precio, stock inicial y mínimo; envía `POST stores/{id}/products/full` con operación durable. Los ajustes usan `/inventory/adjust` y la configuración local usa PATCH. La foto opcional se valida hasta 5 242 880 bytes y se carga después de confirmar el producto; un fallo de imagen conserva el registro idempotente para reintentar sin sumar stock otra vez. No abandones un alta pendiente creando otra referencia: primero comprueba el catálogo.
+
+**Gastos** sustituye Compras, con líneas de mercadería o categoría/descripción/monto de gasto operativo, origen Caja chica o Administración y comprobante obligatorio. Android ofrece **Tomar foto**, galería y PDF; Desktop ofrece archivos de imagen/PDF. Las imágenes admitidas son JPG, PNG y WebP, con el mismo límite de 5 242 880 bytes. Se comprueban tamaño, MIME y firma; el backend realiza la validación final. La solicitud y los bytes/MIME del comprobante se guardan juntos, aislados por servidor/usuario/sucursal. Los reintentos conservan la referencia y el archivo. El historial permite fechas y abre comprobantes mediante descarga autenticada y un archivo privado de la plataforma; nunca transmite el JWT a una URL externa.
+
+En roles, se emiten `inventario_catalogo` y `gastos`; se reconocen también `inventario`, `catalogo_precios` y `compras`. Kárdex mantiene su acceso de consulta. Los importes nuevos, incluido el costo multiplicado por cantidades y el vuelto, usan `Long` y operaciones comprobadas.
+
+POS tiene **Nueva venta**: limpia un borrador editable y activa la captura HID o la cámara de Android cuando no detecta teclado físico. Una venta de resultado incierto permanece protegida hasta confirmarla o conciliarla. El pago efectivo/mixto pide efectivo recibido y destaca el vuelto/faltante; en mixto calcula frente al componente en efectivo y muestra el resto digital. La tarjeta **Abre tu turno de caja para cobrar** permite iniciar el turno sin salir de POS si el rol tiene permiso de caja. Historial de Ventas es un destino separado y consume el filtro por vendedor del backend; mantiene detalle, reimpresión y PDF.
+
+Verificación ejecutada con Java 21:
+
+```bash
+cd mobile
+./gradlew :app:androidApp:assembleDebug :app:androidApp:testDebugUnitTest :app:desktopApp:compileKotlin :app:desktopApp:test --no-configuration-cache
+```
+
+Las pruebas cubren sesión restaurada y vencimiento, desbloqueo, alias de pantallas, marcas/código obligatorio, formularios monetarios, límites/MIME, comprobantes multipart persistidos, reintentos y aislamiento de descargas. El escáner, acumulador HID, impresión ESC/POS, PDF y gestor de elevación conservan sus archivos originales. La cámara, huella y periféricos físicos requieren una prueba de aceptación en dispositivo.

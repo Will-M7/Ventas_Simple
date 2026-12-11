@@ -199,7 +199,7 @@ export async function seedDemo(pool: pg.Pool, config: Config): Promise<void> {
       const data = {
         sku: `SKU-${String(i + 1).padStart(3, '0')}`,
         barcode: demoBarcode(i),
-        name,
+        name: name.trim().toUpperCase(),
         category_id: categories[category],
       };
       const prior = (await rows(pool, 'SELECT * FROM products WHERE sku=$1', [data.sku]))[0];

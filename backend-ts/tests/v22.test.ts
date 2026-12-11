@@ -84,7 +84,7 @@ test('v2.2 upgrades populated 0001–0004 databases without changing hashes, ide
     tx.release();
   }
   await migrate(pool);
-  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
+  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
   assert.equal(await scalar(pool, 'SELECT count(*) FROM users'), 2);
   const users = await rows(
     pool,
@@ -253,7 +253,7 @@ test('v2.2 explicit local finance screens and global price propagation preserve 
   const f = await fixture(t);
   const a = await f.create('/stores', { code: 'A', name: 'A', receipt_series: 'A001' });
   const b = await f.create('/stores', { code: 'B', name: 'B', receipt_series: 'B001' });
-  const p = await f.create('/products', { sku: 'P', name: 'Producto' });
+  const p = await f.create('/products', { sku: 'P', barcode: 'TEST-P', name: 'Producto' });
   for (const store of [a, b])
     assert.equal(
       (await f.api(`/stores/${store.id}/products/${p.id}`, 'PUT', { sale_price_cents: 100 })).status,

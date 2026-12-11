@@ -25,7 +25,7 @@ class AdministrationPresentationTest {
     fun roleCountersHandleSingularEmptyPartialAndMissingData() {
         assertEquals("2 pantallas · 1 usuario", roleSummary(row("""{"permission_keys":["pos.vender","productos.ver"]}"""), 1).counters)
         assertEquals("1 pantalla · 0 usuarios", roleSummary(JsonObject(), 0).counters)
-        assertEquals(listOf("Caja y Gastos", "Perfil"), roleSummary(row("""{"permission_keys":["caja.ver_historial"]}"""), null).screens)
+        assertEquals(listOf("Caja", "Perfil"), roleSummary(row("""{"permission_keys":["caja.ver_historial"]}"""), null).screens)
         assertTrue(roleSummary(JsonObject(), null).counters.contains("sin información"))
         for (json in listOf("null", "{}", "[null,{},12]"))
             assertTrue(roleSummary(row("""{"permission_keys":$json}"""), 0).screens == listOf("Perfil"))

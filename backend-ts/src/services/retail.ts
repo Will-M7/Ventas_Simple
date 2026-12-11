@@ -19,7 +19,7 @@ export async function stocks(
 ): Promise<Stock[]> {
   const result = await rows<Stock>(
     tx,
-    'SELECT sp.product_id,sp.sale_price_cents,sp.average_cost_cents,sp.stock,p.sku,p.name FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND sp.product_id=ANY($2) AND (p.is_active OR NOT $3) ORDER BY sp.product_id FOR UPDATE OF sp',
+    'SELECT sp.product_id,sp.sale_price_cents,sp.average_cost_cents,sp.stock,p.sku,p.name FROM store_products sp JOIN products p ON p.id=sp.product_id WHERE sp.store_id=$1 AND sp.product_id=ANY($2) AND ((p.is_active AND sp.is_active) OR NOT $3) ORDER BY sp.product_id FOR UPDATE OF sp',
     [store, ids, activeOnly],
   );
   if (result.length !== ids.length) throw bad('Producto inactivo o sin configuración en la tienda');
@@ -81,8 +81,19 @@ export function cashOpen(c: Cash): void {
 export async function cashExpected(tx: PoolClient, c: Cash): Promise<number> {
   const sums = await one(
     tx,
-    "SELECT (SELECT COALESCE(sum(cash_amount_cents),0)::bigint FROM sales WHERE cash_session_id=$1 AND status='COMPLETADA') AS sales,(SELECT COALESCE(sum(amount_cents),0)::bigint FROM cash_expenses WHERE cash_session_id=$1) AS expenses",
+    "SELECT (SELECT COALESCE(sum(cash_amount_cents),0)::bigint FROM sales WHERE cash_session_id=$1 AND status='COMPLETADA') AS sales,(SELECT COALESCE(sum(amount_cents),0)::bigint FROM cash_expenses WHERE cash_session_id=$1) AS expenses,(SELECT COALESCE(sum(amount_cents),0)::bigint FROM cash_movements WHERE cash_session_id=$1) AS movements",
     [c.id],
   );
-  return safe(BigInt(c.opening_amount_cents) + BigInt(sums.sales) - BigInt(sums.expenses));
+  return safe(
+    BigInt(c.opening_amount_cents) + BigInt(sums.sales) - BigInt(sums.expenses) - BigInt(sums.movements),
+  );
+}
+
+/** A valid global product can be configured by stock-entry routes without a separate price step. */
+export async function activateProduct(tx: PoolClient, store: string, product: string): Promise<void> {
+  await one(tx, 'SELECT id FROM products WHERE id=$1 AND is_active FOR SHARE', [product]);
+  await tx.query(
+    'INSERT INTO store_products(store_id,product_id,sale_price_cents,is_active) VALUES($1,$2,0,TRUE) ON CONFLICT(store_id,product_id) DO UPDATE SET is_active=TRUE',
+    [store, product],
+  );
 }

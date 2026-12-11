@@ -211,7 +211,7 @@ export function Catalog({ storeId }: { storeId: string }) {
             <Search size={21} />
             <input
               aria-label="Buscar productos"
-              placeholder="¿Qué necesitas hoy? Busca por nombre o SKU"
+              placeholder="¿Qué necesitas hoy? Busca por nombre, marca o código"
               value={q}
               maxLength={200}
               onChange={(e) => setQ(limitSearch(e.target.value))}
@@ -382,7 +382,10 @@ export function Catalog({ storeId }: { storeId: string }) {
                 <div className="cart-item" key={item.product.product_id}>
                   <ProductImage product={item.product} />
                   <div>
-                    <h3>{item.product.name}</h3>
+                    <h3>{item.product.name.toUpperCase()}</h3>
+                    {item.product.brand && (
+                      <p className="product-brand">{item.product.brand}</p>
+                    )}
                     <p>{formatPEN(item.product.sale_price_cents)} / unidad</p>
                     <div className="quantity">
                       <button
@@ -466,7 +469,8 @@ function ProductCard({
         <span className="product-category">
           {product.category_name || "Selección de tienda"}
         </span>
-        <h3>{product.name}</h3>
+        <h3>{product.name.toUpperCase()}</h3>
+        {product.brand && <p className="product-brand">{product.brand}</p>}
         <p className="sku">SKU {product.sku}</p>
         <strong className="price">{formatPEN(product.sale_price_cents)}</strong>
         <span className={`stock ${!available ? "sold-out" : ""}`}>

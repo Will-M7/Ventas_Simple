@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 
@@ -19,20 +20,17 @@ internal fun MoreDetails(details: List<Pair<String, String>>) {
 @Composable
 internal fun UserCardContent(user: JsonObject, storeId: String = "", storeName: String = "") {
     val summary = userSummary(user, storeId, storeName)
-    Text(summary.name, style = MaterialTheme.typography.titleMedium)
-    Text(summary.username, style = MaterialTheme.typography.bodySmall)
-    Text(summary.role)
-    Text(summary.store)
+    Text(summary.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(summary.username, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(if (user.adminText("system_role") == "SUPER_ADMIN") summary.role else "${summary.role} · ${summary.store}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     StateLabel(summary.status)
-    Text(summary.google, style = MaterialTheme.typography.bodySmall)
-    MoreDetails(secondaryUserDetails(user))
 }
 
 @Composable
 internal fun RoleCardContent(row: JsonObject, users: Long?) {
     val summary = roleSummary(row, users)
     var expanded by remember(row) { mutableStateOf(false) }
-    Text(summary.name, style = MaterialTheme.typography.titleMedium)
+    Text(summary.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     Text(summary.counters, style = MaterialTheme.typography.bodySmall)
     TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ver menos" else "Ver más") }
     if (expanded) {

@@ -1,11 +1,19 @@
-import { Router, type Request } from 'express';
+import type { Router } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { type Context, scoped, scope } from './context.js';
 import { write, requirePermission, can } from '../services/access.js';
 import { Operation, audit, post, openPeriod } from '../services/ledger.js';
-import { stocks, movement, cash, cashOpen, cashOwner, cashExpected } from '../services/retail.js';
-import { one, rows, scalar, jsonRows, type PoolClient } from '../db/index.js';
+import {
+  stocks,
+  movement,
+  cash,
+  cashOpen,
+  cashOwner,
+  cashExpected,
+  activateProduct,
+} from '../services/retail.js';
+import { one, rows, scalar, jsonRows, type DB } from '../db/index.js';
 import { add, multiply, weightedAverage, cashComponent, debit, credit, stockSum } from '../domain/money.js';
 import {
   uuid,
@@ -23,6 +31,8 @@ import {
 } from '../utils/validation.js';
 import { bad, conflict, forbidden } from '../utils/errors.js';
 const item = z.object({ product_id: uuid, quantity }).strict();
+const customerText = (max: number) =>
+  optional(z.string().trim().max(max)).transform((value) => value || null);
 const saleSchema = z
   .object({
     operation_id: uuid,
@@ -30,8 +40,23 @@ const saleSchema = z
     cash_session_id: optional(uuid),
     cash_amount_cents: optional(integer),
     items: z.array(item).min(1).max(1000),
+    customer_type: z.enum(['RAPIDA', 'PERSONA', 'EMPRESA']).default('RAPIDA'),
+    customer_name: customerText(200),
+    customer_doc: customerText(64),
+    customer_address: customerText(500),
   })
   .strict();
+const quickCustomer = {
+  customer_type: 'RAPIDA',
+  customer_name: null,
+  customer_doc: null,
+  customer_address: null,
+} as const;
+const saleProjection = `(to_jsonb(s)-'posting_txid'-'operation_hash') ||
+  jsonb_build_object('items',COALESCE(
+    (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id),
+    '[]'::jsonb
+  ))`;
 export const purchaseSchema = z
   .object({
     operation_id: uuid,
@@ -56,12 +81,26 @@ export function groupItems<T extends { product_id: string; quantity: number; uni
   }
   return [...grouped.values()].sort((a, b) => a.product_id.localeCompare(b.product_id));
 }
-export const saleView = (tx: PoolClient, store: string, id: string): Promise<Record<string, any>> =>
+export const saleView = (
+  db: DB,
+  store: string,
+  id: string,
+  seller: string | null = null,
+): Promise<Record<string, any>> =>
   scalar(
-    tx,
-    "SELECT (to_jsonb(s)-'posting_txid'-'operation_hash')||jsonb_build_object('items',(SELECT COALESCE(jsonb_agg(to_jsonb(i) ORDER BY i.product_id),'[]'::jsonb) FROM sale_items i WHERE i.sale_id=s.id)) FROM sales s WHERE s.id=$1 AND s.store_id=$2",
-    [id, store],
+    db,
+    `SELECT ${saleProjection} FROM sales s WHERE s.id=$1 AND s.store_id=$2 AND ($3::uuid IS NULL OR s.user_id=$3)`,
+    [id, store, seller],
   );
+function requireSalesHistory(s: ReturnType<typeof scope>): void {
+  if (
+    s.actor.system_role === 'SUPER_ADMIN' ||
+    !['pos.vender', 'pos.anular_venta', 'dashboard.operativo_tienda', 'dashboard.finanzas_tienda'].some((p) =>
+      can(s, p),
+    )
+  )
+    throw forbidden();
+}
 export function operationRoutes(r: Router, c: Context): void {
   const sc = scoped(c);
   const base = '/stores/:store_id';
@@ -142,7 +181,7 @@ export function operationRoutes(r: Router, c: Context): void {
     );
     res.status(result.status).json(result.body);
   });
-  r.post(base + '/inventory/adjustments', sc, async (req, res) => {
+  r.post([base + '/inventory/adjustments', base + '/inventory/adjust'], sc, async (req, res) => {
     const s = scope(req),
       store = s.store!;
     const input = z
@@ -162,6 +201,7 @@ export function operationRoutes(r: Router, c: Context): void {
         const replay = await op.replay(tx);
         if (replay) return { status: 200, body: replay };
         await openPeriod(tx, store, today());
+        await activateProduct(tx, store, input.product_id);
         const st = (await stocks(tx, store, [input.product_id]))[0]!;
         const cost = multiply(st.average_cost_cents, Math.abs(input.quantity_delta));
         const positive = input.quantity_delta > 0;
@@ -350,13 +390,30 @@ export function operationRoutes(r: Router, c: Context): void {
       throw bad('Efectivo/MIXTO requiere cash_session_id');
     if (input.payment_method === 'MIXTO' && input.cash_amount_cents === null)
       throw bad('MIXTO requiere cash_amount_cents explícito');
-    const op = new Operation(input.operation_id, s.actor.id, store, 'sales.create', input);
+    const { customer_type, customer_name, customer_doc, customer_address, ...saleFields } = input;
+    if (customer_type !== 'RAPIDA' && !customer_name)
+      throw bad(
+        customer_type === 'PERSONA'
+          ? 'La venta a persona requiere el nombre del cliente'
+          : 'La venta a empresa requiere la razón social',
+      );
+    if (customer_type === 'EMPRESA' && !/^[0-9]{11}$/.test(customer_doc ?? ''))
+      throw bad('La venta a empresa requiere un RUC de 11 dígitos');
+    // Preserve v2.3 operation hashes for quick sales with no customer details.
+    const hashInput =
+      customer_type === 'RAPIDA' &&
+      customer_name === null &&
+      customer_doc === null &&
+      customer_address === null
+        ? saleFields
+        : input;
+    const op = new Operation(input.operation_id, s.actor.id, store, 'sales.create', hashInput);
     const result = await write(
       c.pool,
       s.actor,
       async (tx) => {
         const replay = await op.replay(tx);
-        if (replay) return { status: 200, body: replay };
+        if (replay) return { status: 200, body: { ...quickCustomer, ...replay } };
         const prior = (
           await rows(
             tx,
@@ -398,7 +455,9 @@ export function operationRoutes(r: Router, c: Context): void {
           ),
           id = randomUUID();
         await tx.query(
-          "INSERT INTO sales(id,operation_id,operation_hash,store_id,cash_session_id,user_id,channel,payment_method,receipt_series,receipt_number,total_cents,total_cost_cents,cash_amount_cents) VALUES($1,$2,$3,$4,$5,$6,'POS',$7,$8,$9,$10,$11,$12)",
+          `INSERT INTO sales(id,operation_id,operation_hash,store_id,cash_session_id,user_id,channel,payment_method,
+            receipt_series,receipt_number,total_cents,total_cost_cents,cash_amount_cents,customer_type,customer_name,customer_doc,customer_address)
+            VALUES($1,$2,$3,$4,$5,$6,'POS',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
           [
             id,
             input.operation_id,
@@ -412,6 +471,10 @@ export function operationRoutes(r: Router, c: Context): void {
             total,
             cost,
             cashAmount,
+            customer_type,
+            customer_name,
+            customer_doc,
+            customer_address,
           ],
         );
         for (const [index, st] of locked.entries()) {
@@ -628,8 +691,38 @@ export function operationRoutes(r: Router, c: Context): void {
     );
     res.status(result.status).json(result.body);
   });
+  r.get(base + '/sales', sc, async (req, res) => {
+    const s = scope(req);
+    requireSalesHistory(s);
+    const p = page(req.query);
+    const [from, to] = dates(p);
+    // The existing sales.user_id column identifies the cashier for a POS sale.
+    const seller = s.actor.system_role === 'NONE' ? s.actor.id : null;
+    const args = [s.store, from, to, seller];
+    const where =
+      's.store_id=$1 AND s.created_at >= $2 AND s.created_at < $3 AND ($4::uuid IS NULL OR s.user_id=$4)';
+    const total = await scalar<number>(c.pool, 'SELECT count(*) FROM sales s WHERE ' + where, args);
+    const items = await jsonRows(
+      c.pool,
+      `SELECT ${saleProjection} FROM sales s WHERE ${where}
+      ORDER BY s.created_at DESC,s.id DESC LIMIT $5 OFFSET $6`,
+      [...args, p.limit, p.offset],
+    );
+    res.json(paged(items, total, p));
+  });
+  r.get(base + '/sales/:sale_id', sc, async (req, res) => {
+    const s = scope(req);
+    requireSalesHistory(s);
+    res.json(
+      await saleView(
+        c.pool,
+        s.store!,
+        uuid.parse(req.params.sale_id),
+        s.actor.system_role === 'NONE' ? s.actor.id : null,
+      ),
+    );
+  });
   for (const spec of [
-    { path: 'sales', table: 'sales', alias: 's', field: 'created_at', permission: 'sales' },
     {
       path: 'cash-sessions',
       table: 'cash_sessions',
@@ -648,24 +741,15 @@ export function operationRoutes(r: Router, c: Context): void {
     r.get(base + '/' + spec.path, sc, async (req, res) => {
       const s = scope(req);
       if (s.actor.system_role === 'SUPER_ADMIN') throw forbidden();
-      if (spec.permission === 'sales') {
-        if (
-          !['pos.vender', 'pos.anular_venta', 'dashboard.operativo_tienda', 'dashboard.finanzas_tienda'].some(
-            (p) => can(s, p),
-          )
-        )
-          throw forbidden();
-      } else requirePermission(s, spec.permission);
+      requirePermission(s, spec.permission);
       const p = page(req.query),
         [from, to] = dates(p),
         where = `store_id=$1 AND ${spec.field}>=$2 AND ${spec.field}<$3`,
-        args = [s.store, from, to],
-        projection =
-          spec.table === 'sales' ? "to_jsonb(s)-'posting_txid'-'operation_hash'" : `to_jsonb(${spec.alias})`;
+        args = [s.store, from, to];
       const total = await scalar<number>(c.pool, `SELECT count(*) FROM ${spec.table} WHERE ${where}`, args),
         items = await jsonRows(
           c.pool,
-          `SELECT ${projection} FROM ${spec.table} ${spec.alias} WHERE ${where} ORDER BY ${spec.field} DESC,id DESC LIMIT $4 OFFSET $5`,
+          `SELECT to_jsonb(${spec.alias}) FROM ${spec.table} ${spec.alias} WHERE ${where} ORDER BY ${spec.field} DESC,id DESC LIMIT $4 OFFSET $5`,
           [...args, p.limit, p.offset],
         );
       res.json(paged(items, total, p));

@@ -56,7 +56,7 @@ La migración 0002 conserva la protección original: una base con ventas MIXTO h
 
 ## Dinero, validación e idempotencia
 
-Los importes HTTP siguen siendo **números JSON enteros en centavos**, nunca cadenas ni decimales. `1550` representa S/ 15.50. Los importes recibidos se validan con Zod estricto e integridad segura de JavaScript. Los cuerpos rechazan campos desconocidos, incluyendo campos de precio enviados al POS.
+Los importes JSON siguen siendo **números enteros en centavos**, nunca cadenas ni decimales. En los campos de texto de formularios multipart se envían dígitos decimales enteros; los ítems JSON del formulario conservan números enteros. `1550` representa S/ 15.50. Los importes recibidos se validan con Zod estricto e integridad segura de JavaScript. Los cuerpos rechazan campos desconocidos, incluyendo campos de precio enviados al POS.
 
 El parser `pg.types.setTypeParser(20, ...)` convierte BIGINT únicamente si `Number.isSafeInteger` se cumple. También se controlan números dentro de JSON/JSONB, porque `to_jsonb` y `jsonb_agg` no pasan por el parser int8. Las operaciones monetarias usan `BigInt` intermedio; costo promedio ponderado redondea mitad hacia arriba al centavo. No se usan decimales ni punto flotante para cálculos monetarios.
 
@@ -118,7 +118,7 @@ CORS público solo permite GET/POST y Content-Type, sin Bearer, contexto de empl
 
 Imágenes: firma real JPEG/PNG/WebP, MIME coincidente, hasta 5 MiB y 40 MP, rechazo de APNG/WebP animado, dos normalizaciones simultáneas y recodificación desde píxeles orientados a PNG nuevo sin EXIF/XMP/ICC. Se admite cuerpo binario o un solo campo multipart `image`/`file`. Un fallo elimina el archivo nuevo; reemplazos antiguos se eliminan solo si ya no están referenciados. Las descargas privadas usan Bearer/contexto y `private, no-cache`; las públicas, `no-store`.
 
-Helmet está activo. JSON tiene límite de 1 MiB; uploads tienen límite HTTP adicional de 6 MiB y validación de imagen de 5 MiB. Los errores de negocio conservan `{error:{code,message}}`; un 500 genérico nunca devuelve stack trace, SQL ni credenciales. No hay trazas de bodies, teléfonos ni secretos.
+Helmet está activo. JSON tiene límite de 1 MiB; uploads y validación de archivos comparten un límite de 5 MiB (5 242 880 bytes). Los errores de negocio conservan `{error:{code,message}}`; un 500 genérico nunca devuelve stack trace, SQL ni credenciales. No hay trazas de bodies, teléfonos ni secretos.
 
 ## Verificación
 
@@ -138,7 +138,7 @@ La consolidación se verifica con build, formato y la suite completa sobre Postg
 
 El servidor HTTP usa keep-alive de 65 segundos, timeout de cabeceras de 66 segundos y timeout de recepción de petición de 30 segundos. Android/Desktop comparten un único pool OkHttp de cinco conexiones inactivas durante un máximo de 30 segundos; habilitan recuperación de conexión y consumen/cierran los cuerpos, también en errores. Los timeouts no sustituyen los UUID y cuerpos durables de operaciones idempotentes.
 
-Las rutas `/accounting/global-dashboard`, `/accounting/journal`, `/accounting/periods`, `/accounting/adjustments` y `/accounting/periods/close` exigen la pantalla global `finanzas_globales` (incluye raíz y ECONOMISTA legado). La autorización también se valida en los triggers de ajustes y cierre. `/stores/{store}/dashboard` muestra el desglose completo a estos administradores y a colaboradores con el permiso `dashboard.finanzas_tienda` o la pantalla explícita `finanzas_tienda`. Los administradores sin finanzas mantienen respuestas estructurales sin importes, salvo precios de producto y auditoría autorizada. Los importes siguen siendo centavos enteros seguros respaldados por BIGINT; los ajustes conservan `operation_id` y las fechas America/Lima.
+Las rutas `/accounting/global-dashboard`, `/accounting/journal`, `/accounting/periods`, `/accounting/adjustments` y `/accounting/periods/close` exigen la pantalla global `finanzas_globales` (incluye raíz y ECONOMISTA legado). La autorización también se valida en los triggers de ajustes y cierre. `/stores/{store}/dashboard` muestra el desglose completo a estos administradores y a colaboradores con el permiso `dashboard.finanzas_tienda` o la pantalla explícita `finanzas_tienda`. Los administradores sin finanzas mantienen respuestas estructurales sin importes, salvo operaciones autorizadas de catálogo/inventario, gastos y auditoría. Los importes siguen siendo centavos enteros seguros respaldados por BIGINT; los ajustes conservan `operation_id` y las fechas America/Lima.
 
 `GET /api/v2/governance/status` requiere sesión. Ante SuperAdmin devuelve solo `{has_active_economista}`; el economista también recibe el objeto `economista` con `id`, `username`, `full_name` e `is_active`, o `null` si falta uno activo.
 
@@ -192,6 +192,84 @@ La nueva migración `0005_unified_admin_google_screens.sql` es aditiva. No modif
 
 `GOOGLE_CLIENT_ID` es opcional: sin él, los intentos de verificar Google responden 503 en español; el acceso por contraseña continúa funcionando. Se valida firma RS256 con el JWKS oficial de Google, audiencia, emisor, expiración y correo verificado. La vinculación y recuperación nunca crean usuarios ni buscan cuentas por correo. Al vincular o desvincular hay que renovar la sesión mediante login, porque cambia `session_version`. Las pruebas usan claves RSA de prueba y verifican firmas reales sin depender de una cuenta Google ni de Internet.
 
-Los roles locales aceptan `screens` en creación/edición, independientemente de `permission_keys`: `pos`, `productos`, `inventario`, `caja`, `personal`, `usuarios`, `roles`, `precios`, `dashboard`, `finanzas_tienda`, `pedidos_web`. Una pantalla habilita sus permisos de acceso; los permisos de acciones adicionales siguen configurándose en `permission_keys`.
+Los roles locales aceptan `screens` en creación/edición, independientemente de `permission_keys`: `pos`, `productos`, `inventario_catalogo`, `gastos`, `caja`, `personal`, `usuarios`, `roles`, `precios`, `dashboard`, `finanzas_tienda`, `pedidos_web`. Se aceptan también los alias históricos `inventario`, `catalogo_precios` y `compras`. Una pantalla habilita sus permisos de acceso; los permisos de acciones adicionales siguen configurándose en `permission_keys`.
 
 `../scripts/start-lan.sh` inicia migraciones y bootstrap al arrancar el backend sin ejecutar semillas. Una base nueva contiene solo el Administrador General configurado en `.env`, sin sucursales, productos ni usuarios demo. Las bases existentes se conservan. La semilla de desarrollo solo se ejecuta manualmente con `npm run seed:demo`.
+
+
+## Actualización v2.3: catálogo unificado y gastos
+
+`0006_expenses_brand_and_unified_catalog.sql` añade marca, actividad del vínculo de producto por sucursal, gastos con comprobante y salidas de caja asociadas. Las migraciones 0001–0005 permanecen intactas y sus hashes están fijados en las pruebas. La migración conserva stock, costos, identidad y contraseña del administrador raíz; convierte las pantallas locales anteriores a sus nombres canónicos.
+
+| Pantalla | Acciones concedidas |
+| --- | --- |
+| `inventario_catalogo` — Inventario y Catálogo | Consultar/crear/editar productos globales, configurar precios por sucursal, consultar inventario/kárdex y ajustar stock. Alias: `inventario`, `catalogo_precios`. |
+| `gastos` — Gastos | `gastos.ver`, `gastos.registrar`, ingreso de compras y gastos de caja. Alias: `compras`. |
+
+Los alias también se reconocen al resolver roles antiguos persistidos. El administrador con pantalla global `sucursales` puede administrar catálogo, inventario y gastos; sus escrituras requieren la elevación vigente de 300 segundos. `finanzas_globales` y `auditoria` permiten consultar gastos y comprobantes. Los colaboradores necesitan asignación activa y los permisos correspondientes. Los gestores locales no pueden conceder acciones que ellos mismos no tengan.
+
+### Productos
+
+`POST /api/v2/products` recibe `name`, `barcode` obligatorio (3–64 caracteres tras recortar espacios), `sku?` (por defecto el barcode), `internal_code?` (código interno independiente), `brand?`, `description?`, `category_id?`. Nombre se guarda como `name.trim().toUpperCase()`; descripción conserva espacios, mayúsculas y saltos de línea. El código de barras es único. `PATCH /api/v2/products/{id}` admite los mismos datos editables y `is_active`; omitir un campo lo conserva y `brand: null` o `internal_code: null` elimina el dato correspondiente. El barcode no puede borrarse ni dejarse corto.
+
+`POST /api/v2/stores/{store}/products/full` acepta además:
+
+```json
+{
+  "operation_id": "612fd069-b0ad-441e-8664-e39b94ada123",
+  "name": "Café molido",
+  "barcode": "7751234567890",
+  "internal_code": "CAF-001",
+  "brand": "Mi marca",
+  "purchase_price_cents": 850,
+  "sale_price_cents": 1200,
+  "initial_stock": 10,
+  "min_stock": 2,
+  "is_available_web": true
+}
+```
+
+`operation_id`, costo, precio e inventario inicial son obligatorios; `min_stock` vale 0 y disponibilidad web vale true por defecto. Si el barcode existe, se vincula ese producto global sin reemplazar sus datos globales. La configuración local queda activa. El stock inicial se suma con promedio ponderado y movimiento `COMPRA`; debita Mercaderías (201) y acredita Proveedores (421), sin registrar un pago. Para documentar una compra pagada con comprobante se usa Gastos. Cuando no hay stock y el inicial es cero, se conserva el costo introducido para futuros ajustes. La respuesta incluye `product_id`, `store_product`, `movements` y `journal_entry_id`. Un reintento idéntico devuelve 200 sin duplicar efectos; una reutilización incompatible devuelve 409.
+
+`PATCH /api/v2/stores/{store}/products/{product}` conserva campos omitidos y activa/crea el vínculo faltante; admite `sale_price_cents`, `min_stock`, `is_available_web`, `is_active: true`. También sigue disponible PUT. `POST /api/v2/stores/{store}/inventory/adjust` usa el contrato existente de `/inventory/adjustments` (`operation_id`, `product_id`, `quantity_delta`, `notes`) y activa el vínculo automáticamente. Se siguen rechazando productos globales inactivos y stock negativo. Una configuración nueva sin precio usa cero hasta que se configure su precio.
+
+Catálogos internos y públicos incluyen `brand` y permiten buscar por ella con `q`. Los catálogos internos también buscan por `internal_code` y `barcode`. La tienda pública y el checkout solo muestran/aceptan vínculos activos y disponibles para web. Los catálogos públicos conservan la exclusión de costos privados.
+
+### Gastos y comprobantes
+
+`POST /api/v2/stores/{store}/expenses` acepta **application/json** o **multipart/form-data**. El archivo `receipt` es opcional y se envía mediante multipart. Los campos comunes son `operation_id`, `expense_type`, `description`, `payment_source` (`CAJA_CHICA` por defecto o `ADMINISTRACION`).
+
+| Tipo | Campos específicos |
+| --- | --- |
+| `COMPRA_MERCADERIA` | `items`: arreglo JSON (texto JSON en multipart) de `{ "product_id": "UUID", "quantity": 2, "unit_cost_cents": 850 }`. Categoría fija `MERCADERIA`; descripción por defecto «Compra de mercadería». `total_cents` opcional, si se envía debe coincidir con los ítems. |
+| `GASTO_OPERATIVO` | `category`, `description`, `total_cents` obligatorio mayor que cero. Categorías: `PASAJES`, `ENVIOS`, `LIMPIEZA`, `ALQUILER`, `AGUA`, `LUZ`, `SERVICIOS`, `OTROS`; se aceptan nombres en minúsculas/con acentos y se normalizan. |
+
+Las compras activan/configuran los productos válidos, incrementan stock y costo promedio, registran sus ítems y movimientos, y debitan Mercaderías (201). Los gastos operativos debitan Gasto operativo (659). Ambos acreditan Efectivo (101) para `CAJA_CHICA` o Bancos administración (104) para `ADMINISTRACION`, siempre en la misma transacción del gasto.
+
+Si el actor tiene una caja abierta propia y paga desde `CAJA_CHICA`, se vincula y bloquea esa caja, se verifica efectivo suficiente y se registra una sola `SALIDA` en `cash_movements`, también para compras. Sin caja propia abierta se permite el gasto con `cash_session_id: null`; no afecta cajas de otras personas ni cajas cerradas. El cierre resta `cash_expenses` históricos y los nuevos `cash_movements` una sola vez. Los reportes suman gastos operativos de caja en `petty_cash_expenses_cents` y los de administración en `administration_expenses_cents`; ambos reducen utilidad neta. Las compras incrementan inventario y solo afectan costo de ventas al vender.
+
+`GET /api/v2/stores/{store}/expenses` pagina gastos con `items` y con los datos del comprobante (nulos si no se adjuntó uno), admite `from`, `to`, `limit`, `offset` y usa días de Lima (por defecto hoy). Auditoría incluye eventos `GASTO`. `GET /api/v2/receipts/{filename}` requiere sesión y permiso `gastos.ver` en la sucursal del comprobante; una sesión autenticada de otra sucursal no basta. No hay ruta estática pública.
+
+Productos y comprobantes aceptan JPG, PNG y WebP de hasta **5 MiB (5 242 880 bytes)**; comprobantes también aceptan PDF. Se valida firma/MIME y se decodifican las imágenes antes de convertirlas a PNG sin metadatos. PDF exige encabezado y terminador coherentes, se entrega como adjunto con `nosniff` y CSP sandbox; no se interpreta en el servidor. Esta validación de formato no es un análisis antivirus. Nombres UUID generados por el servidor impiden usar rutas del cliente; los comprobantes viven en `UPLOAD_DIR/receipts/`. Los archivos se eliminan al fallar la transacción o repetir una operación. La huella idempotente incluye el contenido y MIME del comprobante: reintentar exige reenviar el mismo archivo.
+
+### Ventas por vendedor
+
+`GET /api/v2/stores/{store}/sales` filtra colaboradores (`system_role=NONE`) por su `user_id`, la columna de vendedor existente en este esquema, tanto en la consulta de filas como en el total paginado. Se aplica incluso si tienen finanzas de tienda. Auditoría y reportes autorizados del Administrador General conservan la vista completa.
+
+### Verificación
+
+```bash
+cd backend-ts
+npm run build
+TEST_DATABASE_URL=postgres://usuario@127.0.0.1:5432/base_desechable npm test
+```
+
+La suite usa HTTP y PostgreSQL reales, sin omitir integración. Incluye actualización desde 0005 con datos, protección del raíz, alias de pantallas, códigos obligatorios/marcas, reintentos concurrentes, venta inmediata, activación de vínculos, asientos balanceados, conciliación de caja/reportes, permisos de comprobantes, JPG/PNG/WebP/PDF, límite exacto de 5 MiB y rollback sin archivos ni efectos parciales.
+
+### Contrato v2.4
+
+La migración `0007_product_code_customer_sale_and_expense_cart.sql` copia el detalle anterior de gastos a `items_json` e inicializa `internal_code` de los productos existentes con su SKU. A los registros antiguos cuyo barcode era nulo les asigna un identificador único con prefijo `LEGACY-`.
+
+`POST /api/v2/stores/{store}/sales` acepta `customer_type` con valor predeterminado `RAPIDA`, además de `customer_name`, `customer_doc` y `customer_address`. `PERSONA` requiere nombre y admite DNI o CE opcional. `EMPRESA` requiere razón social y un RUC de 11 dígitos. El listado y `GET /api/v2/stores/{store}/sales/{sale}` devuelven los datos de cliente y un arreglo `items`, incluso si el registro histórico no tiene líneas. Los vendedores solo acceden a sus propias ventas.
+
+La subida de imagen de producto admite `image` o `file` mediante multipart y mantiene la subida directa para los clientes existentes. Los errores de validación devuelven JSON en español. Un archivo multipart que excede 5 242 880 bytes recibe 413. Si una foto de producto crece por encima del límite al convertirla a PNG, el servidor reduce sus dimensiones conservando la proporción.

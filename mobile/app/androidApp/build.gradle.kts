@@ -31,6 +31,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("org.jetbrains.compose.material3:material3:1.11.0-alpha07")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("androidx.camera:camera-camera2:1.5.0")
     implementation("androidx.camera:camera-lifecycle:1.5.0")
     implementation("androidx.camera:camera-view:1.5.0")

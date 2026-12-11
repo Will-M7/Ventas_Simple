@@ -29,25 +29,28 @@ suspend fun ErpClient.loadReceiptStore(): ReceiptStore {
 
 /** Reprinting is read-only: it never replays a sale, cancels a sale or reads current product prices. */
 fun ErpClient.savedReceipt(sale: JsonObject, store: ReceiptStore): SaleReceipt {
-    val cached = if (!sale.has("items")) receipts.load(scope(), sale.string("id")) else null
-    if (cached != null) {
+    val cached = runCatching { receipts.load(scope(), sale.string("id")) }.getOrNull()
+    if (cached != null && sale.objectRows("items").isEmpty()) {
         require(cached.store.id == sale.string("store_id") && cached.totalCents == sale.long("total_cents")) { "El comprobante archivado no coincide con la venta" }
         return cached.copy(status = sale.string("status").ifBlank { cached.status }).validated()
     }
-    return SaleReceipt.fromSale(sale, store)
+    return SaleReceipt.fromSale(sale, store).copy(customerPhone = cached?.customerPhone)
 }
 
 @Composable
-internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformUi, onClose: () -> Unit, extraAction: (@Composable () -> Unit)? = null) {
+internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformUi, onClose: () -> Unit, detailError: String,
+    extraAction: (@Composable () -> Unit)? = null) {
     var receipt by remember(sale) { mutableStateOf<SaleReceipt?>(null) }
-    var error by remember { mutableStateOf("") }
+    var error by remember(sale) { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var paper by remember { mutableStateOf(TicketPaper.entries.firstOrNull { it.name == api.local.read("ticket_paper") } ?: TicketPaper.MM58) }
+    var paper by remember {
+        mutableStateOf(TicketPaper.entries.firstOrNull { it.name == runCatching { api.local.read("ticket_paper") }.getOrNull() } ?: TicketPaper.MM58)
+    }
     val scope = rememberCoroutineScope()
     LaunchedEffect(sale) {
         try {
-            val cached = api.receipts.load(api.scope(), sale.string("id"))
+            val cached = runCatching { api.receipts.load(api.scope(), sale.string("id")) }.getOrNull()
             if (cached != null || sale.has("items")) receipt = api.savedReceipt(sale, cached?.store ?: api.fallbackReceiptStore())
             val store = try { api.loadReceiptStore() } catch (e: CancellationException) { throw e } catch (_: Exception) { receipt?.store ?: api.fallbackReceiptStore() }
             receipt = api.savedReceipt(sale, store)
@@ -73,16 +76,30 @@ internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformU
         title = { Text("Comprobante de Venta") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                sale.string("customer_name").takeIf(String::isNotBlank)?.let { Text("Cliente: $it") }
+                sale.string("customer_doc").takeIf(String::isNotBlank)?.let { Text("Documento: $it") }
+                sale.string("customer_address").takeIf(String::isNotBlank)?.let { Text("Dirección: $it") }
+                receipt?.customerPhone?.let { Text("Teléfono: $it") }
+                if (detailError.isNotBlank()) InlineMessage(detailError, true)
                 if (receipt?.itemsAvailable == false) InlineMessage("El servidor no proporciona los productos de esta venta y este dispositivo no conserva su comprobante. Solo puedes imprimir o exportar un resumen con su total.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TicketPaper.entries.forEach { option -> FilterChip(paper == option, { paper = option; api.local.write("ticket_paper", option.name) }, enabled = !busy, label = { Text(option.label) }) }
+                    TicketPaper.entries.forEach { option -> FilterChip(paper == option, {
+                        paper = option
+                        runCatching { api.local.write("ticket_paper", option.name) }
+                            .onFailure { error = "No se pudo guardar el ancho de papel." }
+                    }, enabled = !busy, label = { Text(option.label) }) }
                 }
                 receipt?.let { value ->
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
-                            Text(TicketFormatter.lines(value, paper).joinToString("\n") { TicketFormatter.aligned(it, paper.columns) }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp, softWrap = false)
-                        }
+                    val preview = remember(value, paper) {
+                        runCatching { TicketFormatter.lines(value, paper).joinToString("\n") { TicketFormatter.aligned(it, paper.columns) } }
                     }
+                    if (preview.isSuccess) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
+                                Text(preview.getOrThrow(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp, softWrap = false)
+                            }
+                        }
+                    } else InlineMessage("No se pudo preparar la vista previa del comprobante.", true)
                 }
                 if (error.isNotBlank()) InlineMessage(error, true)
                 if (message.isNotBlank()) Text(message)

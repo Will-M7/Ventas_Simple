@@ -418,7 +418,7 @@ internal fun FinanceScreen(api: ErpClient) {
                                 "Ventas" to "net_sales_cents",
                                 "Costo de ventas" to "cogs_cents",
                                 "Utilidad bruta" to "gross_profit_cents",
-                                "Gastos de caja" to "petty_cash_expenses_cents",
+                                "Gastos de caja" to "petty_cash_expenses_cents", "Gastos de administración" to "administration_expenses_cents",
                                 "Pagos al personal" to "staff_payments_cents",
                                 "Utilidad neta" to "net_profit_cents",
                                 "Inventario" to "inventory_valuation_cents",

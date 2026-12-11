@@ -40,40 +40,18 @@ fun DesktopApp() {
                 }
                 bitmap?.let { Image(it, product.name, Modifier.size(72.dp)) }
             },
-            imagePicker = { selected ->
-                var message by remember { mutableStateOf<String?>(null) }
-                OutlinedButton(
-                    onClick = {
-                        val dialog =
-                            FileDialog(null as java.awt.Frame?, "Elegir imagen", FileDialog.LOAD)
-                        try {
-                            dialog.isVisible = true
-                            dialog.file?.let { filename ->
-                                val file = File(dialog.directory, filename)
-                                val bytes =
-                                    file.inputStream().use { it.readNBytes(5 * 1024 * 1024 + 1) }
-                                require(bytes.size <= 5 * 1024 * 1024) { "Máximo 5 MiB" }
-                                val mime =
-                                    when (file.extension.lowercase()) {
-                                        "jpg",
-                                        "jpeg" -> "image/jpeg"
-                                        "png" -> "image/png"
-                                        "webp" -> "image/webp"
-                                        else -> error("Usa JPEG, PNG o WebP")
-                                    }
-                                selected(bytes, mime)
-                                message = null
-                            }
-                        } catch (e: Exception) {
-                            message = e.message
-                        } finally {
-                            dialog.dispose()
-                        }
-                    }
-                ) {
-                    Text("Elegir imagen")
+            imagePicker = { selected -> DesktopAttachmentPicker(false, selected) },
+            productPhotoPicker = { selected -> DesktopProductPhotoPicker(selected) },
+            labelPng = ::desktopBarcodePng,
+            saveLabel = ::saveDesktopLabel,
+            receiptPicker = { selected -> DesktopAttachmentPicker(true, selected) },
+            openDocument = { bytes, mime, filename ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    require(Regex("[0-9a-fA-F-]{36}\\.(png|pdf)").matches(filename))
+                    val file = java.nio.file.Files.createTempFile("comprobante-", if (mime == "application/pdf") ".pdf" else ".png").toFile()
+                    file.writeBytes(bytes); file.deleteOnExit()
+                    java.awt.Desktop.getDesktop().open(file)
                 }
-                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             },
             scanner = { onCode, modalChanged ->
                 var entry by remember { mutableStateOf(false) }
@@ -116,4 +94,28 @@ fun DesktopApp() {
             },
         ),
     )
+}
+
+
+@Composable
+private fun DesktopAttachmentPicker(receipts: Boolean, selected: (ByteArray, String) -> Unit) {
+    var message by remember { mutableStateOf("") }
+    OutlinedButton(onClick = {
+        val dialog = FileDialog(null as java.awt.Frame?, if (receipts) "Adjuntar comprobante" else "Elegir imagen", FileDialog.LOAD)
+        try {
+            dialog.isVisible = true
+            dialog.file?.let { filename ->
+                val file = File(dialog.directory, filename)
+                val mime = when (file.extension.lowercase()) {
+                    "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "webp" -> "image/webp"
+                    "pdf" -> if (receipts) "application/pdf" else error("Elige una imagen JPG, PNG o WebP")
+                    else -> error(if (receipts) "Elige una imagen o PDF" else "Elige una imagen JPG, PNG o WebP")
+                }
+                val attachment = Attachment(file.inputStream().use { it.readNBytes(MAX_ATTACHMENT_BYTES + 1) }, mime).validated(receipts)
+                selected(attachment.bytes, attachment.mime); message = ""
+            }
+        } catch (e: Exception) { message = e.message ?: "No se pudo abrir el archivo" }
+        finally { dialog.dispose() }
+    }) { Text(if (receipts) "Adjuntar PDF o imagen" else "Elegir imagen") }
+    if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
 }

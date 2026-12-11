@@ -372,7 +372,12 @@ export function Checkout({ storeId }: { storeId: string }) {
                 {basket.cart.map((item) => (
                   <div className="summary-line" key={item.product.product_id}>
                     <span>
-                      <b>{item.quantity} ×</b> {item.product.name}
+                      <b>{item.quantity} ×</b> {item.product.name.toUpperCase()}
+                      {item.product.brand && (
+                        <span className="product-brand">
+                          {item.product.brand}
+                        </span>
+                      )}
                     </span>
                     <strong>
                       {totalError

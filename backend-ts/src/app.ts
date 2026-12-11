@@ -21,6 +21,7 @@ import { authenticate, auth, type Context } from './routes/context.js';
 import { auditFeedRoutes } from './routes/audit-feed.js';
 import { adminRoutes } from './routes/admin.js';
 import { catalogRoutes } from './routes/catalog.js';
+import { expenseRoutes } from './routes/expenses.js';
 import { operationRoutes } from './routes/operations.js';
 import { reportRoutes } from './routes/reports.js';
 import { internalWebRoutes, publicRoutes } from './routes/web.js';
@@ -144,7 +145,10 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
       const operationalDetail =
         req.path === '/admin/audit-feed' ||
         /^\/products\/[^/]+\/global-price$/.test(req.path) ||
-        /^\/stores\/[^/]+\/products(?:\/[^/]+)?$/.test(req.path);
+        /^\/stores\/[^/]+\/(products(?:\/[^/]+)?|expenses|inventory\/(adjust|adjustments|purchases))$/.test(
+          req.path,
+        ) ||
+        /^\/receipts\//.test(req.path);
       if (!operationalDetail) {
         if (containsFinancialInput(req.body)) throw forbidden();
         const send = res.json.bind(res);
@@ -187,6 +191,7 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
   adminRoutes(internal, c);
   catalogRoutes(internal, c);
   operationRoutes(internal, c);
+  expenseRoutes(internal, c);
   reportRoutes(internal, c);
   internalWebRoutes(internal, c);
   app.use('/api/v2', internal);

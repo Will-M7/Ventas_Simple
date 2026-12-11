@@ -117,7 +117,7 @@ async function fixture(t: TestContext) {
   };
   const store = await create('/stores', { code: 'A', name: 'Centro', receipt_series: 'B001' }),
     other = await create('/stores', { code: 'B', name: 'Norte', receipt_series: 'B002' });
-  const product = await create('/products', { sku: 'SKU', name: 'Producto' });
+  const product = await create('/products', { sku: 'SKU', barcode: 'TEST-SKU', name: 'Producto' });
   const operatorUser = await create('/users', {
     username: 'operator',
     full_name: 'Operador autorizado',
@@ -238,10 +238,10 @@ async function fixture(t: TestContext) {
 test('migrations adopt verified SQLx history, repeat safely, reject checksum changes, and preserve triggers', async (t) => {
   const f = await fixture(t);
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
   await f.pool.query('DELETE FROM erp_ts_migrations');
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
   await f.pool.query("UPDATE erp_ts_migrations SET checksum=repeat('0',64) WHERE version=1");
   await assert.rejects(migrate(f.pool), /Checksum/);
   const constraints = await rows(

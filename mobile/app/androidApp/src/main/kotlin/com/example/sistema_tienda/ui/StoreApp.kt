@@ -56,35 +56,16 @@ fun StoreApp() {
                     modifier = Modifier.size(72.dp),
                 )
             },
-            imagePicker = { selected ->
-                var message by remember { mutableStateOf<String?>(null) }
-                val picker =
-                    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                        if (uri != null)
-                            try {
-                                val bytes =
-                                    context.contentResolver.openInputStream(uri)?.use { input ->
-                                        val output = java.io.ByteArrayOutputStream()
-                                        val buffer = ByteArray(8192)
-                                        while (true) {
-                                            val count = input.read(buffer)
-                                            if (count < 0) break
-                                            require(output.size() + count <= 5 * 1024 * 1024) {
-                                                "Máximo 5 MiB"
-                                            }
-                                            output.write(buffer, 0, count)
-                                        }
-                                        output.toByteArray()
-                                    } ?: error("No se pudo abrir la imagen")
-                                selected(bytes, context.contentResolver.getType(uri).orEmpty())
-                                message = null
-                            } catch (e: Exception) {
-                                message = e.message
-                            }
-                    }
-                OutlinedButton(onClick = { picker.launch("image/*") }) { Text("Elegir imagen") }
-                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            },
+            imagePicker = { selected -> AndroidAttachmentPicker(false, selected) },
+            receiptPicker = { selected -> AndroidAttachmentPicker(true, selected) },
+            photoCapture = { selected -> AndroidPhotoCapture(selected) },
+            productPhotoPicker = { selected -> AndroidProductPhotoPicker(selected) },
+            continuousCamera = { notice, failed, code, stop -> AndroidContinuousCamera(notice, failed, code, stop) },
+            hasPhysicalScanner = ::attachedPhysicalScanner,
+            labelPng = ::androidBarcodePng,
+            saveLabel = rememberAndroidLabelSaver(context),
+            shareLabel = { bytes, mime, filename -> shareAndroidLabel(context, bytes, mime, filename) },
+            openDocument = { bytes, mime, filename -> openAndroidExpenseDocument(context, bytes, mime, filename) },
             scanner = { onCode, modalChanged ->
                 var scanning by remember { mutableStateOf(false) }
                 FilledTonalButton(

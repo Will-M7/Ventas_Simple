@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   cartTotal,
+  productSchema,
   formatPEN,
   normalizePhone,
   validateBody,
@@ -59,4 +60,33 @@ test("checkout rejects empty customer and empty order", () => {
       items: [],
     }),
   );
+});
+
+test("catalog names normalize to uppercase and optional brands survive without financial leakage", () => {
+  const data = {
+    product_id: "33333333-3333-4333-8333-333333333333",
+    sku: "CAFE-1",
+    barcode: "7751234567890",
+    name: " café molido ",
+    brand: "Marca Andina",
+    description: "Texto normal",
+    category_id: null,
+    category_name: null,
+    sale_price_cents: 1550,
+    available_stock: 2,
+    in_stock: true,
+    has_image: false,
+    average_cost_cents: 1000,
+  };
+  const product = productSchema.parse(data);
+  assert.equal(product.name, "CAFÉ MOLIDO");
+  assert.equal(product.brand, "Marca Andina");
+  assert.equal(product.description, "Texto normal");
+  assert.equal(
+    (product as Record<string, unknown>).average_cost_cents,
+    undefined,
+  );
+  assert.equal(productSchema.parse({ ...data, brand: null }).brand, null);
+  const { brand, ...legacy } = data;
+  assert.equal(productSchema.parse(legacy).brand, undefined);
 });

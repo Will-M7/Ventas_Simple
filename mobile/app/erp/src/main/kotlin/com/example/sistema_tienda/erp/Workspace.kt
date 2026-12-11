@@ -24,11 +24,21 @@ class PlatformUi(
     val receiptOutput: ReceiptOutput? = null,
     val scanFeedback: (Boolean) -> Unit = {},
     val googleSignIn: GoogleSignIn? = null,
+    val photoCapture: (@Composable ((ByteArray, String) -> Unit) -> Unit)? = null,
+    val receiptPicker: (@Composable ((ByteArray, String) -> Unit) -> Unit)? = null,
+    val openDocument: suspend (ByteArray, String, String) -> Unit = { _, _, _ -> error("No se pudo abrir el comprobante en este equipo") },
+    val continuousCamera: @Composable (String, Boolean, (String) -> Unit, () -> Unit) -> Unit = { _, _, _, _ -> },
+    val hasPhysicalScanner: () -> Boolean = { true },
+    val productPhotoPicker: (@Composable ((ByteArray, String) -> Unit) -> Unit)? = null,
+    val shareLabel: (suspend (ByteArray, String, String) -> Unit)? = null,
+    val labelPng: suspend (BarcodeLabel) -> ByteArray = { error("No se puede generar la imagen") },
+    val saveLabel: suspend (ByteArray, String, String) -> Boolean = { _, _, _ -> error("No se puede exportar en este equipo") },
 )
 
 @Composable
 fun ErpApp(api: ErpClient, platform: PlatformUi) {
     val session by api.session.collectAsState()
+    val locked by api.locked.collectAsState()
     LaunchedEffect(session?.login?.token) {
         val current = session ?: return@LaunchedEffect
         val snapshot = api.snapshot()
@@ -59,6 +69,7 @@ fun ErpApp(api: ErpClient, platform: PlatformUi) {
         Surface(Modifier.fillMaxSize()) {
             val current = session
             if (current == null) LoginScreen(api, platform)
+            else if (locked && current.login.user.system_role == "SUPER_ADMIN") QuickUnlockScreen(api, current, platform)
             else if (!current.checker.isSuperAdmin() && !current.checker.isEconomista() && current.store == null) UnassignedScreen(api, platform)
             else
                 key(
@@ -125,7 +136,7 @@ private fun Workspace(api: ErpClient, session: Session, platform: PlatformUi) {
                             "finance" -> GlobalFinanceWorkspace(api, platform)
                             "audit" -> AuditScreen(api, platform)
                         }
-                        else -> IndependentStoreScreen(api, selected, platform, { navigate("cash") }, if (screens.any { it.id == "sales" }) ({ navigate("sales") }) else null)
+                        else -> IndependentStoreScreen(api, selected, platform)
                     }
                 }
             }
@@ -220,9 +231,10 @@ internal val userFields =
     )
 private val productFields =
     listOf(
-        text("sku", "Código"),
+        text("internal_code", "Código", true).copy(nullable = true),
         text("name", "Nombre"),
-        text("barcode", "Código de barras", true).copy(nullable = true),
+        text("barcode", "Código de barras"),
+        text("brand", "Marca", true).copy(nullable = true),
         text("description", "Descripción", true).copy(nullable = true),
         uuid("category_id", "Categoría", true, true),
     )
@@ -928,7 +940,7 @@ private fun ImageUploadDialog(
                     "El producto ya está guardado. La imagen se sube por separado y puede reintentarse."
                 )
                 if (!busy)
-                    platform.imagePicker { data, type ->
+                    (platform.productPhotoPicker ?: platform.imagePicker) { data, type ->
                         bytes = data
                         mime = type
                     }
@@ -1025,6 +1037,7 @@ private val labels =
         "cogs_cents" to "Costo de ventas",
         "gross_profit_cents" to "Utilidad bruta",
         "petty_cash_expenses_cents" to "Gastos de caja",
+        "administration_expenses_cents" to "Gastos de administración",
         "staff_payments_cents" to "Pagos de personal",
         "net_profit_cents" to "Utilidad neta",
         "cash_discrepancy_cents" to "Diferencias de arqueo",
@@ -1092,6 +1105,7 @@ private val financialMetrics =
         "cogs_cents",
         "gross_profit_cents",
         "petty_cash_expenses_cents",
+        "administration_expenses_cents",
         "staff_payments_cents",
         "net_profit_cents",
         "cash_discrepancy_cents",

@@ -28,6 +28,8 @@ const feed = `WITH events AS (
   UNION ALL
   SELECT x.id,x.store_id,x.user_id,x.created_at,'GASTO_CAJA',to_jsonb(x) FROM cash_expenses x
   UNION ALL
+  SELECT e.id,e.store_id,e.created_by,e.created_at,'GASTO',to_jsonb(e)||jsonb_build_object('receipt_url','/api/v2/receipts/'||regexp_replace(e.receipt_path,'^.*/','')) FROM store_expenses e
+  UNION ALL
   SELECT p.id,p.store_id,p.paid_by,p.paid_at,'PAGO_PERSONAL',
     to_jsonb(p) || jsonb_build_object('payee_name',u.full_name) FROM staff_payments p JOIN users u ON u.id=p.user_id
     WHERE u.system_role<>'ECONOMISTA'
@@ -64,6 +66,7 @@ export function auditFeedRoutes(r: Router, c: Context): void {
         'CIERRE_CAJA',
         'ADMINISTRACION',
         'GASTO_CAJA',
+        'GASTO',
         'PAGO_PERSONAL',
         'PEDIDO_WEB',
         'ANULACION_VENTA',

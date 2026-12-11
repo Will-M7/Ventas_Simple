@@ -50,7 +50,7 @@ class MoneyAndPermissionsTest {
         assertTrue(p.can("accounting.close"))
         assertTrue(p.can("accounting.adjustments"))
         assertFalse(p.can("typo"))
-        assertEquals(22, PermissionChecker.OPERATIONAL_PERMISSIONS.size)
+        assertEquals(24, PermissionChecker.OPERATIONAL_PERMISSIONS.size)
     }
 
     @Test

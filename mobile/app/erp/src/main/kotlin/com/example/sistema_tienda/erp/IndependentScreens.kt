@@ -12,36 +12,23 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun IndependentStoreScreen(api: ErpClient, id: String, platform: PlatformUi, openCash: () -> Unit, openHistory: (() -> Unit)? = null) {
+internal fun IndependentStoreScreen(api: ErpClient, id: String, platform: PlatformUi) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(STORE_SCREENS.firstOrNull { it.id == id }?.title.orEmpty(), style = MaterialTheme.typography.headlineSmall)
         when (id) {
-            "pos" -> PosScreen(api, platform, openCash, openHistory)
+            "pos" -> PosScreen(api, platform)
             "sales" -> SalesHistoryScreen(api, platform)
+            "barcodes" -> BarcodeLabelsScreen(api, platform)
             "web" -> WebOrdersScreen(api)
             "cash" -> CashScreen(api, platform)
-            "inventory" -> StockScreen(api, platform)
-            "purchases" -> PurchasesScreen(api)
+            "inventory_catalog", "inventory", "products" -> ProductCatalogScreen(api, platform)
+            "expenses", "purchases" -> ExpensesScreen(api, platform)
             "kardex" -> ResourceScreen(api, Page("kardexRead", "Kardex", api.storePath("inventory/kardex"), dates = true,
                 filters = listOf(uuid("product_id", "Producto", true), choice("movement_type", "Movimiento", listOf("COMPRA","VENTA_POS","VENTA_WEB","AJUSTE_POSITIVO","AJUSTE_NEGATIVO","ANULACION_VENTA"), true))), platform)
-            "products" -> ResourceScreen(api, Page("products", "Catálogo y Precios", api.storePath("products"), search = true), platform)
             "dashboard" -> StoreFinanceScreen(api, requireNotNull(api.session.value?.activeStoreId))
             "staff" -> PersonnelScreen(api, platform)
         }
     }
-}
-
-@Composable
-private fun PurchasesScreen(api: ErpClient) {
-    var action by remember { mutableStateOf<ActionSpec?>(null) }
-    var saved by remember { mutableStateOf(false) }
-    Panel {
-        Text("Ingreso de mercadería", style = MaterialTheme.typography.titleLarge)
-        Text("Registra los productos recibidos, sus cantidades y el costo de compra.")
-        Button(onClick = { action = pageActions(api, "inventory").firstOrNull { it.kind == "purchase" } }) { Text("Registrar compra") }
-        if (saved) InlineMessage("Compra registrada. El inventario de esta sucursal fue actualizado.")
-    }
-    action?.let { command -> key(command) { CommandDialog(api, command, { action = null }) { saved = true } } }
 }
 
 @Composable
@@ -72,7 +59,7 @@ internal fun GlobalFinanceWorkspace(api: ErpClient, platform: PlatformUi) {
             when (section) {
                 "summary" -> FinanceScreen(api)
                 "journal" -> ResourceScreen(api, Page("journal", "Libro Diario", "accounting/journal", dates = true,
-                    filters = listOf(uuid("store_id", "Sucursal", true), choice("source_type", "Origen", listOf("VENTA","COMPRA","GASTO_CAJA","PAGO_PERSONAL","AJUSTE_CONTABLE"), true))), platform)
+                    filters = listOf(uuid("store_id", "Sucursal", true), choice("source_type", "Origen", listOf("VENTA","COMPRA","GASTO_CAJA","GASTO_OPERATIVO","PAGO_PERSONAL","AJUSTE_CONTABLE"), true))), platform)
                 else -> ResourceScreen(api, Page("periods", "Cierres mensuales", "accounting/periods", filters = listOf(uuid("store_id", "Sucursal", true))), platform)
             }
         }
@@ -108,7 +95,7 @@ internal fun StoreFinanceScreen(api: ErpClient, storeId: String) {
         }
         data?.let { report ->
             listOf("Ventas netas" to "net_sales_cents", "Costo de ventas" to "cogs_cents", "Utilidad bruta" to "gross_profit_cents",
-                "Gastos de caja" to "petty_cash_expenses_cents", "Pagos al personal" to "staff_payments_cents",
+                "Gastos de caja" to "petty_cash_expenses_cents", "Gastos de administración" to "administration_expenses_cents", "Pagos al personal" to "staff_payments_cents",
                 "Utilidad neta" to "net_profit_cents", "Diferencias de caja" to "cash_discrepancy_cents", "Inventario valorizado" to "inventory_valuation_cents").forEach { (title, key) ->
                 report.long(key)?.let { amount -> item { Metric(title, "S/ ${formatCents(amount)}", Modifier.fillMaxWidth()) } }
             }

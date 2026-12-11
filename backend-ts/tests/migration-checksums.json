@@ -2,5 +2,7 @@
   "migrations/0001_init_erp_v2.sql": "2d9f4122976847aef9d429d0732cd7e3129b0ea8c5ceddccf1eba5612847d453",
   "migrations/0002_operational_indexes.sql": "5c5743c523c0096d9e264fe942818aa8ef4540572d5b40db3ce7140ca250ba9d",
   "migrations/0003_web_orders_lifecycle.sql": "9fecda5512f81c992139bf3b5cf7eac033b41bbee96c99915fc6ba33d7f2cb8f",
-  "migrations/0004_governance_and_single_store.sql": "13fa0261c0c4a0de1fafcf7b41d50ca1122818ebd38a05780b4335086a128c43"
+  "migrations/0004_governance_and_single_store.sql": "13fa0261c0c4a0de1fafcf7b41d50ca1122818ebd38a05780b4335086a128c43",
+  "migrations/0005_unified_admin_google_screens.sql": "e6c0b21aad615b4f2bdefb9a20f31b2ad6b2efa8bdf4c723f6785ed13ce2f96c",
+  "migrations/0006_expenses_brand_and_unified_catalog.sql": "75b473a3b0200e191096db111057b2db13b100b933aa8a74f446da52ba445d72"
 }

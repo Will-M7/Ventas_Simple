@@ -51,7 +51,7 @@ export function publicRoutes(r: Router, c: Context, json: RequestHandler): void 
     res.json({
       items: await jsonRows(
         c.pool,
-        "SELECT jsonb_build_object('id',c.id,'name',c.name) FROM categories c WHERE c.is_active AND EXISTS(SELECT 1 FROM products p JOIN store_products sp ON sp.product_id=p.id WHERE p.category_id=c.id AND p.is_active AND sp.store_id=$1 AND sp.is_available_web) ORDER BY c.name,c.id",
+        "SELECT jsonb_build_object('id',c.id,'name',c.name) FROM categories c WHERE c.is_active AND EXISTS(SELECT 1 FROM products p JOIN store_products sp ON sp.product_id=p.id WHERE p.category_id=c.id AND p.is_active AND sp.store_id=$1 AND sp.is_active AND sp.is_available_web) ORDER BY c.name,c.id",
         [store],
       ),
     });
@@ -62,7 +62,7 @@ export function publicRoutes(r: Router, c: Context, json: RequestHandler): void 
     const p = page(req.query),
       args = [store, p.q === undefined ? null : `%${p.q}%`, p.category_id ?? null],
       where =
-        'sp.store_id=$1 AND p.is_active AND sp.is_available_web AND ($2::text IS NULL OR p.sku ILIKE $2 OR p.barcode ILIKE $2 OR p.name ILIKE $2) AND ($3::uuid IS NULL OR p.category_id=$3)',
+        'sp.store_id=$1 AND p.is_active AND sp.is_active AND sp.is_available_web AND ($2::text IS NULL OR p.sku ILIKE $2 OR p.barcode ILIKE $2 OR p.name ILIKE $2 OR p.brand ILIKE $2) AND ($3::uuid IS NULL OR p.category_id=$3)',
       total = await scalar<number>(
         c.pool,
         'SELECT count(*) FROM products p JOIN store_products sp ON sp.product_id=p.id WHERE ' + where,
@@ -70,7 +70,7 @@ export function publicRoutes(r: Router, c: Context, json: RequestHandler): void 
       );
     const items = await jsonRows(
       c.pool,
-      "SELECT jsonb_build_object('product_id',p.id,'sku',p.sku,'barcode',p.barcode,'name',p.name,'description',p.description,'category_id',p.category_id,'category_name',c.name,'sale_price_cents',sp.sale_price_cents,'available_stock',GREATEST(sp.stock,0),'in_stock',sp.stock>0,'has_image',p.image_path IS NOT NULL) FROM products p JOIN store_products sp ON sp.product_id=p.id LEFT JOIN categories c ON c.id=p.category_id AND c.is_active WHERE " +
+      "SELECT jsonb_build_object('product_id',p.id,'sku',p.sku,'barcode',p.barcode,'name',p.name,'description',p.description,'brand',p.brand,'category_id',p.category_id,'category_name',c.name,'sale_price_cents',sp.sale_price_cents,'available_stock',GREATEST(sp.stock,0),'in_stock',sp.stock>0,'has_image',p.image_path IS NOT NULL) FROM products p JOIN store_products sp ON sp.product_id=p.id LEFT JOIN categories c ON c.id=p.category_id AND c.is_active WHERE " +
         where +
         ' ORDER BY p.name,p.id LIMIT $4 OFFSET $5',
       [...args, p.limit, p.offset],
@@ -81,7 +81,7 @@ export function publicRoutes(r: Router, c: Context, json: RequestHandler): void 
     const id = uuid.parse(req.params.product_id),
       path = await scalar<string | null>(
         c.pool,
-        'SELECT p.image_path FROM products p WHERE p.id=$1 AND p.is_active AND EXISTS(SELECT 1 FROM store_products sp JOIN stores s ON s.id=sp.store_id WHERE sp.product_id=p.id AND sp.is_available_web AND s.is_active)',
+        'SELECT p.image_path FROM products p WHERE p.id=$1 AND p.is_active AND EXISTS(SELECT 1 FROM store_products sp JOIN stores s ON s.id=sp.store_id WHERE sp.product_id=p.id AND sp.is_active AND sp.is_available_web AND s.is_active)',
         [id],
       );
     res

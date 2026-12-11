@@ -13,6 +13,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        if (savedInstanceState == null) com.example.sistema_tienda.data.AppContainer.get(this).prepareEntry()
         setContent {
             StoreApp()
         }

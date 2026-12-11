@@ -21,8 +21,8 @@ export function mapError(error: unknown): ApiError {
     return bad('JSON inválido o campos fuera de rango');
   const e = error as { code?: string; message?: string; type?: string; status?: number; constraint?: string };
   if (e?.code?.startsWith('LIMIT_')) return bad('Multipart inválido o imagen demasiado grande');
-  if (e?.type === 'entity.too.large' || e?.code === 'LIMIT_FILE_SIZE')
-    return new ApiError(413, 'invalid_request', 'Límite de payload excedido');
+  if (e?.type === 'entity.too.large')
+    return new ApiError(413, 'invalid_request', 'El cuerpo de la solicitud supera el tamaño permitido');
   if (e?.code === '23505' && e.constraint === 'uq_active_user_single_store')
     return conflict('El colaborador ya tiene una sucursal activa. Desasígnalo primero para trasladarlo.');
   if (e?.code === '23505') return conflict('Identificador o registro duplicado');

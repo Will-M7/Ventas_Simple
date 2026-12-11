@@ -32,6 +32,7 @@ const products = names.map((name, i) => ({
   sku: `PROD-${i + 1}`,
   barcode: null,
   name,
+  brand: i === 0 ? "Marca Andina" : null,
   description: null,
   category_id: cid,
   category_name: "Despensa",

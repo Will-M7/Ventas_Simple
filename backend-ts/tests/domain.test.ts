@@ -170,7 +170,7 @@ test('production migrations retain their verified SHA-256 checksums', async () =
   const baseline = JSON.parse(
     await readFile(new URL('./migration-checksums.json', import.meta.url), 'utf8'),
   ) as Record<string, string>;
-  assert.equal(Object.keys(baseline).length, 4);
+  assert.equal(Object.keys(baseline).length, 6);
   for (const [path, digest] of Object.entries(baseline))
     assert.equal(
       createHash('sha256')

@@ -58,7 +58,7 @@ internal fun countLabel(count: Long, singular: String, plural: String) =
 
 internal fun roleSummary(role: JsonObject, users: Long?): RoleSummary {
     val permissions = effectiveRolePermissions(role)
-    val screens = selectedStoreScreens(permissions).map { id -> STORE_SCREENS.first { it.id == id }.title }
+    val screens = selectedStoreScreens(permissions, role.stringRows("screens")).map { id -> STORE_SCREENS.first { it.id == id }.title }
     return RoleSummary(role.adminText("name").ifBlank { "Rol sin nombre" }, screens, users)
 }
 
@@ -180,7 +180,7 @@ internal fun auditEventSummary(row: JsonObject): String {
     val title = when (row.adminText("event_type")) {
         "VENTA" -> "Venta"; "COMPRA" -> "Compra"; "AJUSTE_INVENTARIO" -> "Ajuste de inventario"
         "APERTURA_CAJA" -> "Apertura de caja"; "CIERRE_CAJA" -> "Cierre de caja"
-        "GASTO_CAJA" -> "Gasto de caja"; "PAGO_PERSONAL" -> "Pago al personal"
+        "GASTO" -> "Gasto registrado"; "GASTO_CAJA" -> "Gasto de caja"; "PAGO_PERSONAL" -> "Pago al personal"
         "PEDIDO_WEB" -> "Pedido web"; "ANULACION_VENTA" -> "Anulación de venta"
         else -> "Cambio administrativo"
     }

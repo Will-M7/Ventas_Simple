@@ -15,6 +15,7 @@ const keys = [
   'cogs_cents',
   'gross_profit_cents',
   'petty_cash_expenses_cents',
+  'administration_expenses_cents',
   'staff_payments_cents',
   'net_profit_cents',
   'sales_count',
@@ -27,6 +28,7 @@ const financial = [
   'cogs_cents',
   'gross_profit_cents',
   'petty_cash_expenses_cents',
+  'administration_expenses_cents',
   'staff_payments_cents',
   'net_profit_cents',
   'profit_state',
@@ -41,7 +43,10 @@ async function metrics(
 ): Promise<Record<string, any>> {
   const m = await one(tx, metricsSql, [store, from, to]);
   m.gross_profit_cents = add(m.net_sales_cents, -m.cogs_cents);
-  m.net_profit_cents = add(add(m.gross_profit_cents, -m.petty_cash_expenses_cents), -m.staff_payments_cents);
+  m.net_profit_cents = add(
+    add(m.gross_profit_cents, -add(m.petty_cash_expenses_cents, m.administration_expenses_cents)),
+    -m.staff_payments_cents,
+  );
   m.profit_state = m.net_profit_cents > 0 ? 'GANANCIA' : m.net_profit_cents < 0 ? 'PERDIDA' : 'EQUILIBRIO';
   m.top_products = await jsonRows(tx, topSql, [store, from, to]);
   m.web_orders = await scalar(tx, webSql, [store, from, to]);

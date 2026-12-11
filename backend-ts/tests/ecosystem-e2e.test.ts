@@ -51,7 +51,7 @@ test(
     });
     await migrate(pool);
     await bootstrap(pool, config);
-    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 5);
+    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
     const server = createApp(config, pool).listen(0, '127.0.0.1');
     t.after(async () => {
       server.closeIdleConnections();
@@ -160,7 +160,11 @@ test(
     assert.equal(cashier.accessible_stores[0].id, store.id);
     assert.deepEqual([...cashier.accessible_stores[0].permissions].sort(), [...permissions].sort());
     status(await api(cashier.token, base + '/dashboard', 'GET', undefined, store.id), 403);
-    const product = await create(admin.token, '/products', { sku: 'E2E-001', name: 'Producto integral E2E' });
+    const product = await create(admin.token, '/products', {
+      sku: 'E2E-001',
+      barcode: 'E2E-001',
+      name: 'Producto integral E2E',
+    });
     status(
       await api(
         cashier.token,

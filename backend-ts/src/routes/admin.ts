@@ -18,7 +18,7 @@ const roleFields = {
   description: optional(z.string()),
   default_pay_amount_cents: cents.default(0),
   pay_frequency: frequency.default('MENSUAL'),
-  permission_keys: z.array(z.string()).max(22).default([]),
+  permission_keys: z.array(z.string()).max(24).default([]),
   screens: storeScreens.default([]),
 };
 const roleProjection =
@@ -105,7 +105,7 @@ export async function patchRow(
   const allowed: Record<string, string[]> = {
     stores: ['code', 'name', 'address', 'phone', 'receipt_series', 'config', 'is_active'],
     store_roles: ['name', 'description', 'default_pay_amount_cents', 'pay_frequency', 'is_active'],
-    products: ['sku', 'barcode', 'name', 'description', 'category_id', 'is_active'],
+    products: ['sku', 'internal_code', 'barcode', 'name', 'description', 'brand', 'category_id', 'is_active'],
     user_store_assignments: ['role_id', 'custom_pay_amount_cents', 'pay_frequency', 'is_active'],
   };
   const entries = Object.entries(input).filter(
@@ -531,7 +531,7 @@ export function adminRoutes(r: Router, c: Context): void {
           description: z.string().nullish(),
           default_pay_amount_cents: cents.nullish(),
           pay_frequency: frequency.nullish(),
-          permission_keys: z.array(z.string()).max(22).nullish(),
+          permission_keys: z.array(z.string()).max(24).nullish(),
           screens: storeScreens.optional(),
           is_active: z.boolean().nullish(),
         })

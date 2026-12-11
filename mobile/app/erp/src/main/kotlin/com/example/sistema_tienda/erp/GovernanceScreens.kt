@@ -116,5 +116,5 @@ internal fun BiometricPreference(api: ErpClient, vault: BiometricCredentials) {
 @Composable
 internal fun AuditScreen(api: ErpClient, platform: PlatformUi) {
     ResourceScreen(api, Page("audit", "Auditoría", "admin/audit-feed", dates = true,
-        filters = listOf(uuid("store_id", "Sucursal", true), choice("event_type", "Movimiento", listOf("VENTA", "COMPRA", "AJUSTE_INVENTARIO", "APERTURA_CAJA", "CIERRE_CAJA", "ADMINISTRACION", "GASTO_CAJA", "PAGO_PERSONAL", "PEDIDO_WEB", "ANULACION_VENTA"), true))), platform)
+        filters = listOf(uuid("store_id", "Sucursal", true), choice("event_type", "Movimiento", listOf("VENTA", "COMPRA", "AJUSTE_INVENTARIO", "APERTURA_CAJA", "CIERRE_CAJA", "ADMINISTRACION", "GASTO_CAJA", "GASTO", "PAGO_PERSONAL", "PEDIDO_WEB", "ANULACION_VENTA"), true))), platform)
 }

@@ -52,6 +52,9 @@ export async function permissions(db: DB, actor: Actor, store: string | null): P
       for (const key of [
         'productos.ver',
         'productos.crear',
+        'inventario.ingresar_compra',
+        'gastos.ver',
+        'gastos.registrar',
         'productos.editar_global',
         'dashboard.operativo_tienda',
         'inventario.ver',
@@ -63,7 +66,9 @@ export async function permissions(db: DB, actor: Actor, store: string | null): P
     if (hasGlobalScreen(actor, 'usuarios'))
       for (const key of ['tienda.gestionar_roles', 'tienda.gestionar_usuarios']) granted.add(key);
     if (hasGlobalScreen(actor, 'finanzas_globales'))
-      for (const key of ['dashboard.finanzas_tienda', 'dashboard.consolidado_global']) granted.add(key);
+      for (const key of ['dashboard.finanzas_tienda', 'dashboard.consolidado_global', 'gastos.ver'])
+        granted.add(key);
+    if (hasGlobalScreen(actor, 'auditoria')) granted.add('gastos.ver');
     return granted;
   } else if (actor.system_role === 'ECONOMISTA')
     result = await rows(

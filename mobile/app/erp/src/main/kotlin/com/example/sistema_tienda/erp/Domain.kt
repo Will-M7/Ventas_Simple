@@ -90,6 +90,7 @@ class PermissionChecker(
         else -> when {
             isSuperAdmin() -> when (key) {
                 "tienda.gestionar_roles", "tienda.gestionar_usuarios" -> hasGlobalScreen("usuarios")
+                "gastos.ver" -> hasGlobalScreen("sucursales") || hasGlobalScreen("auditoria") || hasGlobalScreen("finanzas_globales")
                 "dashboard.finanzas_tienda", "dashboard.consolidado_global" -> hasGlobalScreen("finanzas_globales")
                 in STRUCTURAL_PERMISSIONS -> hasGlobalScreen("sucursales")
                 else -> false
@@ -102,6 +103,7 @@ class PermissionChecker(
     companion object {
         val STRUCTURAL_PERMISSIONS =
             setOf(
+                "inventario.ingresar_compra", "gastos.ver", "gastos.registrar",
                 "productos.ver",
                 "productos.crear",
                 "productos.editar_global",
@@ -120,6 +122,7 @@ class PermissionChecker(
             )
         val OPERATIONAL_PERMISSIONS =
             setOf(
+                "gastos.ver", "gastos.registrar",
                 "pos.vender",
                 "pos.anular_venta",
                 "pos.ver_pedidos_web",
@@ -151,6 +154,7 @@ data class Product(
     val sku: String,
     val name: String,
     val barcode: String? = null,
+    val brand: String? = null,
     val description: String? = null,
     val category_id: String? = null,
     val image_path: String? = null,
@@ -161,6 +165,7 @@ data class Product(
     val stock: Int = 0,
     val min_stock: Int? = null,
     val is_available_web: Boolean? = null,
+    val internal_code: String? = null,
 )
 
 data class CartLine(val product: Product, val quantity: Int)
@@ -173,7 +178,7 @@ enum class PaymentMethod {
     MIXTO,
 }
 
-data class PendingSale(val operationId: String, val payload: String)
+data class PendingSale(val operationId: String, val payload: String, val customerPhone: String? = null)
 
 data class SaleDraft(val cart: List<CartLine> = emptyList(), val pending: PendingSale? = null) {
     val editable
@@ -221,18 +226,22 @@ data class SaleDraft(val cart: List<CartLine> = emptyList(), val pending: Pendin
                 }
             )
 
+    fun remove(id: String) = if (editable) SaleDraft(cart.filterNot { it.product.id == id }) else this
+
     fun begin(
         method: PaymentMethod,
         cashSessionId: String?,
         cashCents: Long?,
+        customer: SaleCustomer = SaleCustomer(),
+        phone: String = "",
         newId: () -> String = { UUID.randomUUID().toString() },
     ): SaleDraft {
         if (pending != null) return this
         require(cart.isNotEmpty()) { "Agrega productos" }
         if (method == PaymentMethod.EFECTIVO || method == PaymentMethod.MIXTO) {
             require(!cashSessionId.isNullOrBlank()) { "Abre tu caja antes de vender en efectivo" }
-            UUID.fromString(cashSessionId)
         }
+        cashSessionId?.let(UUID::fromString)
         if (method == PaymentMethod.MIXTO)
             require(cashCents != null && cashCents in 0..totalCents) {
                 "El efectivo mixto debe estar entre cero y el total"
@@ -242,8 +251,7 @@ data class SaleDraft(val cart: List<CartLine> = emptyList(), val pending: Pendin
             JsonObject().apply {
                 addProperty("operation_id", operationId)
                 addProperty("payment_method", method.name)
-                if (method == PaymentMethod.EFECTIVO || method == PaymentMethod.MIXTO)
-                    addProperty("cash_session_id", cashSessionId)
+                if (cashSessionId != null) addProperty("cash_session_id", cashSessionId)
                 if (method == PaymentMethod.MIXTO) addProperty("cash_amount_cents", cashCents)
                 add(
                     "items",
@@ -254,8 +262,9 @@ data class SaleDraft(val cart: List<CartLine> = emptyList(), val pending: Pendin
                             }
                         ),
                 )
+                customer.writeTo(this)
             }
-        return copy(pending = PendingSale(operationId, body.toString()))
+        return copy(pending = PendingSale(operationId, body.toString(), phone.trim().takeIf { customer.type == "PERSONA" && it.isNotBlank() }))
     }
 
     fun validated(): SaleDraft {
@@ -287,6 +296,7 @@ data class SaleDraft(val cart: List<CartLine> = emptyList(), val pending: Pendin
                     PaymentMethod.valueOf(body["payment_method"].asString),
                     body.string("cash_session_id").ifBlank { null },
                     body.long("cash_amount_cents"),
+                    SaleCustomer.fromBody(body),
                 ) {
                     it.operationId
                 }

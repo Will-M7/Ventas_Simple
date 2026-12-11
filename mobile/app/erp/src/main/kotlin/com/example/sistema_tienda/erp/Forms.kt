@@ -370,7 +370,7 @@ fun CommandDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val chosenScreens = remember(action) { mutableStateListOf<String>().apply {
-        addAll(selectedStoreScreens(effectiveRolePermissions(initialValues)))
+        addAll(selectedStoreScreens(effectiveRolePermissions(initialValues), initialValues.stringRows("screens")))
     } }
     val changedScreens = remember(action) { mutableStateListOf<String>() }
     val chosenGlobal = remember(action) { mutableStateListOf<String>().apply {
@@ -440,7 +440,7 @@ fun CommandDialog(
                         ?: run {
                             val body = readFields(action.fields, values)
                             if (action.kind == "role") {
-                                val grants = roleScreenGrants(effectiveRolePermissions(initialValues), chosenScreens, changedScreens)
+                                val grants = roleScreenGrants(effectiveRolePermissions(initialValues), chosenScreens, changedScreens, initialValues.stringRows("screens"))
                                 body.add("permission_keys", api.gson.toJsonTree(grants))
                                 body.add("screens", api.gson.toJsonTree((initialValues.stringRows("screens").filter { it in listOf("usuarios", "roles", "dashboard") } + roleApiScreens(chosenScreens, grants)).distinct()))
                             }

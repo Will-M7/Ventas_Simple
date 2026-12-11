@@ -23,6 +23,7 @@ data class SaleReceipt(
     val items: List<ReceiptItem>,
     val status: String = "COMPLETADA",
     val itemsAvailable: Boolean = true,
+    val customerPhone: String? = null,
 ) {
     val reference get() = "$series-${number.toString().padStart(6, '0')}"
     val localDate get() = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").withZone(ZoneId.of("America/Lima")).format(Instant.parse(createdAt))
@@ -46,14 +47,19 @@ data class SaleReceipt(
     companion object {
         fun fromSale(sale: JsonObject, store: ReceiptStore): SaleReceipt {
             require(sale.string("store_id") == store.id) { "La venta pertenece a otra sucursal" }
-            val rows = sale.getAsJsonArray("items")
+            val rows = sale.get("items")?.takeIf { it.isJsonArray }?.asJsonArray
+            val hasDetails = rows != null && rows.size() > 0 && rows.all { it.isJsonObject }
+            val lines = if (hasDetails) rows.map { row ->
+                val i = row.asJsonObject
+                ReceiptItem(
+                    i.string("product_name_snapshot"), i.string("quantity").toInt(),
+                    requireNotNull(i.long("unit_price_cents")), requireNotNull(i.long("subtotal_cents")),
+                )
+            } else emptyList()
             return SaleReceipt(
                 sale.string("id"), store, sale.string("receipt_series"), requireNotNull(sale.string("receipt_number").toLongOrNull()),
                 sale.string("created_at"), sale.string("channel"), sale.string("payment_method"), sale.string("cash_amount_cents").ifBlank { "0" }.toLong(),
-                requireNotNull(sale.string("total_cents").toLongOrNull()), rows?.map { row ->
-                    val i = row.asJsonObject
-                    ReceiptItem(i.string("product_name_snapshot"), i.string("quantity").toInt(), i.string("unit_price_cents").toLong(), i.string("subtotal_cents").toLong())
-                }.orEmpty(), sale.string("status").ifBlank { "COMPLETADA" }, rows != null,
+                requireNotNull(sale.long("total_cents")), lines, sale.string("status").ifBlank { "COMPLETADA" }, hasDetails,
             ).validated()
         }
     }

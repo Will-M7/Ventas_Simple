@@ -10,18 +10,17 @@ test("each branch keeps its own catalog, price, stock, checkout and saved cart",
   await request.get(`${fixtureAPI}/test/reset`);
   await page.goto(`/tienda/${id}`);
   const coffee = () =>
-    page
-      .locator("article")
-      .filter({
-        has: page.getByRole("heading", { name: "Café de origen 250 g" }),
-      });
+    page.locator("article").filter({
+      has: page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
+    });
   await expect(coffee().locator(".price")).toHaveText("S/ 15.50");
+  await expect(coffee().locator(".product-brand")).toHaveText("Marca Andina");
   await expect(coffee().locator(".stock")).toHaveText("8 unidades disponibles");
   await expect(
-    page.getByRole("heading", { name: "Arroz extra 1 kg" }),
+    page.getByRole("heading", { name: "ARROZ EXTRA 1 KG" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Galletas de avena 200 g" }),
+    page.getByRole("heading", { name: "GALLETAS DE AVENA 200 G" }),
   ).toHaveCount(0);
   await coffee().getByRole("button", { name: "Agregar", exact: true }).click();
   await page.getByRole("link", { name: "Cambiar sucursal" }).first().click();
@@ -38,10 +37,10 @@ test("each branch keeps its own catalog, price, stock, checkout and saved cart",
   await expect(coffee().locator(".price")).toHaveText("S/ 16.50");
   await expect(coffee().locator(".stock")).toHaveText("2 unidades disponibles");
   await expect(
-    page.getByRole("heading", { name: "Arroz extra 1 kg" }),
+    page.getByRole("heading", { name: "ARROZ EXTRA 1 KG" }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "Galletas de avena 200 g" }),
+    page.getByRole("heading", { name: "GALLETAS DE AVENA 200 G" }),
   ).toBeVisible();
   await coffee()
     .getByRole("button", { name: /Aumentar cantidad/ })
@@ -115,7 +114,7 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
     page.getByRole("button", { name: "Agotado", exact: true }),
   ).toBeDisabled();
   const coffee = page.locator("article").filter({
-    has: page.getByRole("heading", { name: "Café de origen 250 g" }),
+    has: page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
   });
   await coffee.getByRole("button", { name: "Agregar", exact: true }).click();
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -141,7 +140,7 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
   await page.goto(`/tienda/${id}`);
   await page.getByRole("button", { name: /Mi carrito/ }).click();
   await expect(
-    page.getByRole("dialog").getByText("Café de origen 250 g"),
+    page.getByRole("dialog").getByText("CAFÉ DE ORIGEN 250 G"),
   ).toBeVisible();
   await page.getByRole("link", { name: "Continuar con mi pedido" }).click();
   await expect(
@@ -215,7 +214,7 @@ test("validation, stock rejection and rate limit keep the reference and permit c
   await page
     .locator("article")
     .filter({
-      has: page.getByRole("heading", { name: "Café de origen 250 g" }),
+      has: page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
     })
     .getByRole("button", { name: "Agregar", exact: true })
     .click();
@@ -370,10 +369,8 @@ test("catalog loading, backend retry, friendly empty state and real branch foote
     page.locator("footer").getByRole("link", { name: "Cambiar sucursal" }),
   ).toBeVisible();
   phase = "ready";
-  await page
-    .getByPlaceholder("¿Qué necesitas hoy? Busca por nombre o SKU")
-    .fill("Café");
+  await page.getByRole("textbox", { name: "Buscar productos" }).fill("Café");
   await expect(
-    page.getByRole("heading", { name: "Café de origen 250 g" }),
+    page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
   ).toBeVisible();
 });

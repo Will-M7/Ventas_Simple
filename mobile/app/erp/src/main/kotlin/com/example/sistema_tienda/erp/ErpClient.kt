@@ -60,7 +60,7 @@ object HttpPool {
             .build()
 }
 
-open class ErpClient(val local: LocalStore) {
+open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Long = 60) {
     val gson = Gson()
     val elevation = ElevationManager()
     var onCredentialsCleared: () -> Unit = {}
@@ -87,6 +87,8 @@ open class ErpClient(val local: LocalStore) {
                 .getOrNull()
         )
     val session = state.asStateFlow()
+    private val startupLock = MutableStateFlow(state.value?.login?.user?.system_role == "SUPER_ADMIN")
+    val locked = startupLock.asStateFlow()
     val authNotice = MutableStateFlow("")
     @Volatile
     var host: String = local.read("server_v2").orEmpty()
@@ -123,6 +125,7 @@ open class ErpClient(val local: LocalStore) {
         local.write("session_v2", null)
         generation++
         state.value = null
+        startupLock.value = false
     }
 
     @Synchronized
@@ -176,6 +179,18 @@ open class ErpClient(val local: LocalStore) {
         local.write("session_v2", gson.toJson(next))
         generation++
         state.value = next
+        startupLock.value = false
+    }
+
+    fun lockForEntry() { startupLock.value = state.value?.login?.user?.system_role == "SUPER_ADMIN" }
+
+    suspend fun unlockSavedSession(password: String) {
+        val before = snapshot()
+        check(state.value?.login?.user?.system_role == "SUPER_ADMIN")
+        verifyElevation(password)
+        refreshMe()
+        check(current(before)) { "La sesión cambió; vuelve a ingresar" }
+        startupLock.value = false
     }
 
     val http: OkHttpClient =
@@ -355,15 +370,26 @@ open class ErpClient(val local: LocalStore) {
         ) {
             "Imagen JPEG, PNG o WebP de hasta 5 MiB"
         }
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("image", "producto.${Attachment(bytes, mime).extension}", bytes.toRequestBody(mime.toMediaType()))
+            .build()
         return JsonParser.parseString(
             execute(
                     "products/$id/image",
                     "POST",
-                    bytes.toRequestBody(mime.toMediaType()),
+                    form,
                     snapshot(),
                 )
                 .toString(Charsets.UTF_8)
         )
+    }
+
+    private val uploadHttp by lazy {
+        http.newBuilder()
+            .writeTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(uploadTimeoutSeconds * 2, TimeUnit.SECONDS)
+            .build()
     }
 
     suspend fun request(
@@ -383,7 +409,7 @@ open class ErpClient(val local: LocalStore) {
         else JsonParser.parseString(bytes.toString(Charsets.UTF_8))
     }
 
-    private suspend fun execute(
+    internal suspend fun execute(
         path: String,
         method: String,
         body: RequestBody?,
@@ -442,19 +468,20 @@ open class ErpClient(val local: LocalStore) {
                     .tag(AuthSnapshot::class.java, auth)
                     .method(method, payload)
                     .build()
-            http.newCall(req).execute().use { response ->
+            val client = if (originalBody is MultipartBody) uploadHttp else http
+            client.newCall(req).execute().use { response ->
                 val bytes = response.body?.bytes() ?: byteArrayOf()
                 if (!response.isSuccessful) {
                     val error = runCatching {
                         JsonParser.parseString(bytes.toString(Charsets.UTF_8))
                             .asJsonObject
-                            .getAsJsonObject("error")
+                            .get("error")?.takeIf { it.isJsonObject }?.asJsonObject
                     }.getOrNull()
-                    if (error?.get("code")?.asString == "elevation_required") elevation.invalidate()
+                    if (error?.string("code") == "elevation_required") elevation.invalidate()
                     throw ApiError(
                         response.code,
-                        error?.get("code")?.asString.orEmpty(),
-                        error?.get("message")?.asString ?: "Error HTTP ${response.code}",
+                        error?.string("code").orEmpty(),
+                        error?.string("message")?.takeIf(String::isNotBlank) ?: "El servidor respondió con un error HTTP ${response.code}",
                     )
                 }
                 check(current(auth)) { "La tienda o sesión cambió; actualiza la vista" }
@@ -521,6 +548,13 @@ fun queryString(values: Map<String, String>): String =
         }
 
 fun JsonObject.string(key: String): String =
-    get(key)?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+    get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 
-fun JsonObject.long(key: String): Long? = get(key)?.takeUnless { it.isJsonNull }?.asLong
+fun JsonObject.long(key: String): Long? = string(key).toLongOrNull()
+
+internal fun parseSalesPage(data: JsonElement): Pair<List<JsonObject>, Long> {
+    require(data.isJsonObject) { "La respuesta del historial no es válida" }
+    val page = data.asJsonObject
+    val sales = page.objectRows("items").filter { it.string("id").isNotBlank() }
+    return sales to (page.long("total")?.takeIf { it >= 0 } ?: sales.size.toLong())
+}

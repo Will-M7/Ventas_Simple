@@ -11,6 +11,8 @@ const files = [
   '0003_web_orders_lifecycle.sql',
   '0004_governance_and_single_store.sql',
   '0005_unified_admin_google_screens.sql',
+  '0006_expenses_brand_and_unified_catalog.sql',
+  '0007_product_code_customer_sale_and_expense_cart.sql',
 ];
 export async function migrate(pool: pg.Pool): Promise<void> {
   await transaction(pool, async (tx) => {

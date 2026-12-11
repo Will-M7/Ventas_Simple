@@ -301,25 +301,18 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
     LaunchedEffect(filter, offset, refresh) {
         busy = true
         error = ""
-        try {
-            val result =
-                api.request(
-                        api.storePath("sales") +
-                            queryString(filter + mapOf("limit" to "30", "offset" to "$offset"))
-                    )
-                    .asJsonObject
-            rows = result.getAsJsonArray("items").map { it.asJsonObject }
-            total = result.long("total") ?: 0L
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message.orEmpty()
-        } finally {
-            busy = false
+        val result = runCatching {
+            parseSalesPage(api.request(api.storePath("sales") +
+                queryString(filter + mapOf("limit" to "30", "offset" to "$offset"))))
         }
+        result.onSuccess { (sales, count) -> rows = sales; total = count }
+            .onFailure {
+                if (it is CancellationException) throw it
+                error = it.message ?: "No se pudo cargar el historial de ventas."
+            }
+        busy = false
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Historial de Ventas", style = MaterialTheme.typography.headlineSmall)
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -327,14 +320,14 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
             OutlinedTextField(
                 from,
                 { from = it },
-                label = { Text("Desde · YYYY-MM-DD") },
+                label = { Text("Desde · año-mes-día") },
                 modifier = Modifier.width(195.dp),
                 singleLine = true,
             )
             OutlinedTextField(
                 to,
                 { to = it },
-                label = { Text("Hasta · YYYY-MM-DD") },
+                label = { Text("Hasta · año-mes-día") },
                 modifier = Modifier.width(195.dp),
                 singleLine = true,
             )
@@ -363,13 +356,15 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
                         StateLabel(displayValue(sale.string("status")), sale.string("status") == "ANULADA")
                     }
                     Text(
-                        "${displayValue(sale.string("channel"))} · ${displayValue(sale.string("payment_method"))} · ${java.time.Instant.parse(sale.string("created_at")).atZone(java.time.ZoneId.of("America/Lima")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}",
+                        listOf(displayValue(sale.string("channel")), displayValue(sale.string("payment_method")),
+                            localBusinessTime(sale.string("created_at"))).filter(String::isNotBlank).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
                         "S/ ${formatCents(sale.long("total_cents")?:0L)}",
                         style = MaterialTheme.typography.titleLarge,
                     )
+                    sale.string("customer_name").takeIf(String::isNotBlank)?.let { Text(it) }
                     OutlinedButton(onClick = { selected = sale }) { Text("Ver detalle") }
                 }
             }
@@ -384,7 +379,19 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
         )
     }
     selected?.let { sale ->
-        ReceiptDialog(api, sale, platform, { selected = null }) {
+        var detail by remember(sale) { mutableStateOf(sale) }
+        var detailError by remember(sale) { mutableStateOf("") }
+        LaunchedEffect(sale) {
+            if (sale.objectRows("items").isEmpty()) {
+                runCatching { api.request(api.storePath("sales/${java.util.UUID.fromString(sale.string("id"))}")).asJsonObject }
+                    .onSuccess { detail = it }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        detailError = "No se pudo cargar el detalle completo de la venta."
+                    }
+            }
+        }
+        ReceiptDialog(api, detail, platform, { selected = null }, detailError) {
             val command = recordActions(api, "sales", sale).firstOrNull()
             if (command != null) OutlinedButton(onClick = { selected = null; action = command }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Anular venta") }
         }
@@ -395,77 +402,4 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
 }
 
 @Composable
-internal fun StockScreen(api: ErpClient, platform: PlatformUi) {
-    var query by remember { mutableStateOf("") }
-    var search by remember { mutableStateOf("") }
-    var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var offset by remember { mutableIntStateOf(0) }
-    var total by remember { mutableLongStateOf(0) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var action by remember { mutableStateOf<ActionSpec?>(null) }
-    LaunchedEffect(query) {
-        kotlinx.coroutines.delay(250)
-        search = query.trim()
-        offset = 0
-    }
-    LaunchedEffect(search, offset, refresh) {
-        busy = true
-        error = ""
-        try {
-            val data =
-                api.request(
-                        api.storePath("products") +
-                            queryString(
-                                mapOf("q" to search, "limit" to "30", "offset" to "$offset")
-                            )
-                    )
-                    .asJsonObject
-            rows = data.getAsJsonArray("items").map { it.asJsonObject }
-            total = data.long("total") ?: 0L
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message.orEmpty()
-        } finally {
-            busy = false
-        }
-    }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            query,
-            { query = it },
-            label = { Text("Buscar producto o SKU") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotBlank()) InlineMessage(error, true)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(rows, key = { index, row -> administrationItemKey("inventory", row.adminText("id"), index) }) { _, row ->
-                val product = api.gson.fromJson(row, Product::class.java)
-                Panel {
-                    Text(product.name, style = MaterialTheme.typography.titleMedium)
-                    Text(product.sale_price_cents?.let { "Precio: S/ ${formatCents(it)}" } ?: "Sin precio local")
-                    StateLabel("Cantidad: ${product.stock}", lowStock(product))
-                    MoreDetails(listOf("Código" to product.sku, "Stock mínimo" to (product.min_stock?.toString() ?: "Sin definir"), "Venta web" to if (product.is_available_web == true) "Disponible" else "No disponible"))
-                    if (api.session.value!!.checker.can("inventario.ajustar"))
-                        OutlinedButton(onClick = { action = recordActions(api, "products", row).firstOrNull { it.path.endsWith("inventory/adjustments") } }) { Text("Ajustar existencias") }
-
-                }
-            }
-        }
-        Pager(
-            offset,
-            total,
-            rows.size,
-            busy,
-            { offset = (offset - 30).coerceAtLeast(0) },
-            { offset += 30 },
-        )
-    }
-    action?.let { command ->
-        key(command) { CommandDialog(api, command, { action = null }) { refresh++ } }
-    }
-}
+internal fun StockScreen(api: ErpClient, platform: PlatformUi) = ProductCatalogScreen(api, platform)

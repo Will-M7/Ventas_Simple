@@ -21,7 +21,7 @@ class WorkspaceNavigationTest {
         assertEquals(listOf("finance", "profile"), workspaceTabs(session("ECONOMISTA")).map { it.id })
     }
 
-    @Test fun allElevenStoreScreensAreIndependentAndReachableFromMore() {
+    @Test fun unifiedStoreScreensAreReachableFromMore() {
         val full = session(permissions = PermissionChecker.OPERATIONAL_PERMISSIONS.toList())
         val screens = workspaceScreens(full)
         assertEquals(STORE_SCREENS.map { it.id }, screens.map { it.id })
@@ -42,11 +42,20 @@ class WorkspaceNavigationTest {
         assertEquals(1, workspaceTabs(five).count { it.id == "profile" })
     }
 
-    @Test fun selectingASingleScreenNeverExposesOtherScreensThroughSharedCatalogReads() {
+    @Test fun sharedCatalogReadsExposeLabelsAlongsideTheAssignedWorkspace() {
         for (screen in STORE_SCREENS.filter { it.id != "profile" }) {
             val own = session(permissions = screen.grants)
-            assertEquals(screen.id, listOf(screen.id,"profile"), workspaceScreens(own).map { it.id })
+            val main = when (screen.id) {
+                "inventory_catalog" -> listOf("inventory_catalog", "kardex")
+                "barcodes" -> listOf("inventory_catalog")
+                else -> listOf(screen.id)
+            }
+            val labels = listOf("barcodes").filter { "productos.ver" in screen.grants }
+            assertEquals(screen.id, main + labels + "profile", workspaceScreens(own).map { it.id })
         }
+        assertEquals(listOf("productos"), roleApiScreens(listOf("barcodes")))
+        assertEquals(listOf("barcodes", "profile"), selectedStoreScreens(listOf("productos.ver"), listOf("productos")))
+        assertTrue(roleScreenGrants(listOf("productos.ver"), listOf("profile"), listOf("barcodes"), listOf("productos")).isEmpty())
         val unassigned = session(assigned = false, permissions = PermissionChecker.OPERATIONAL_PERMISSIONS.toList())
         assertEquals(listOf("profile"), workspaceTabs(unassigned).map { it.id })
         assertFalse(requiresStoreSelection(unassigned))

@@ -3,6 +3,8 @@ import android.content.Context
 import com.example.sistema_tienda.erp.LocalStore
 /** Excluded from cloud backup and device transfer in both Android XML rule files. */
 class UserPreferencesManager(context: Context) : LocalStore {
+    // SharedPreferences loads synchronously on the first read, before ErpClient exposes a session.
+    // The session JSON contains token, expiration, user and branch; one commit persists all of them.
     private val preferences = context.getSharedPreferences("store_session", Context.MODE_PRIVATE)
     override fun read(key: String): String? = preferences.getString(key, null)
     @Synchronized override fun write(key: String, value: String?) {

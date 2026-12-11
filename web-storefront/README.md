@@ -79,3 +79,8 @@ El botón «Seguir mi pedido ahora» recupera teléfono y código del comprobant
 Catálogo, categorías y creación de pedidos usan rutas públicas con el identificador de la sucursal seleccionada. Carritos y solicitudes pendientes se guardan por origen de API y sucursal. Las páginas de catálogo y pago reinician su estado al cambiar ese identificador; una respuesta de pedido de otra sucursal se rechaza y conserva la solicitud pendiente para su conciliación.
 
 `tests/branch-isolation.test.ts` verifica rutas, precios, cantidades, almacenamiento y rechazo de comprobantes ajenos. Playwright comprueba en vistas de escritorio y móvil dos catálogos distintos, el mismo producto con precio y stock diferentes, el límite de compra, un pedido en la segunda sucursal y la conservación del carrito de la primera. Las respuestas de prueba pertenecen exclusivamente a la suite de pruebas.
+
+
+## Catálogo v2.3
+
+El contrato público admite `brand` opcional o nula. Las tarjetas, el carrito y el checkout muestran la marca cuando existe y presentan el nombre del producto en mayúsculas; la descripción conserva su formato. La validación sigue descartando costos privados. Los precios, existencias y pedidos permanecen aislados por sucursal y origen de API. Las pruebas unitarias y los escenarios Chromium de móvil/escritorio comprueban estos datos, incluidos productos compartidos con precios y stock distintos.

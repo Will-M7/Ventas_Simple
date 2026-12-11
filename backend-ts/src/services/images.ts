@@ -6,12 +6,12 @@ import { bad, missing } from '../utils/errors.js';
 import { Semaphore } from '../utils/semaphore.js';
 import { uuid } from '../utils/validation.js';
 import type { Config } from '../config/index.js';
+import { MAX_UPLOAD_BYTES } from '../utils/uploads.js';
 const slots = new Semaphore(2, 'invalid_image');
-const MAX = 5 * 1024 * 1024;
-export async function normalizeImage(bytes: Buffer, mime: string): Promise<Buffer> {
+export async function normalizeImage(bytes: Buffer, mime: string, resizeToFit = false): Promise<Buffer> {
   try {
     return await slots.run(async () => {
-      if (!bytes.length || bytes.length > MAX) throw new Error('limit');
+      if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error('limit');
       const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
         jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
         webp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
@@ -44,12 +44,19 @@ export async function normalizeImage(bytes: Buffer, mime: string): Promise<Buffe
       )
         throw new Error('pixels');
       const { data, info } = await image.rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      const output = await sharp(data, {
-        raw: { width: info.width, height: info.height, channels: info.channels },
-      })
-        .png()
-        .toBuffer();
-      if (output.length > MAX) throw new Error('output limit');
+      const raw = { width: info.width, height: info.height, channels: info.channels };
+      let output = await sharp(data, { raw }).png().toBuffer();
+      // A camera JPEG can grow when it is normalized to the catalog's PNG format.
+      if (resizeToFit && output.length > MAX_UPLOAD_BYTES) {
+        const scale = Math.sqrt((MAX_UPLOAD_BYTES * 0.8) / data.length);
+        output = await sharp(data, { raw })
+          .resize(Math.max(1, Math.floor(info.width * scale)), Math.max(1, Math.floor(info.height * scale)), {
+            fit: 'inside',
+          })
+          .png()
+          .toBuffer();
+      }
+      if (output.length > MAX_UPLOAD_BYTES) throw new Error('output limit');
       return output;
     });
   } catch {

@@ -83,7 +83,7 @@ class AndroidBiometricCredentials(private val activity: FragmentActivity, privat
                 }
             })
             continuation.invokeOnCancellation { prompt.cancelAuthentication() }
-            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirmar cambios")
+            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirma tu identidad")
                 .setSubtitle("Usa tu huella digital")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButtonText("Usar contraseña").build(), BiometricPrompt.CryptoObject(cipher))

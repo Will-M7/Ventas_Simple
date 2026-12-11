@@ -1898,3 +1898,9 @@ input[type="radio"] {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.product-brand {
+  color: var(--muted, #626860);
+  font-size: 0.8rem;
+  margin: 0.2rem 0;
+}
