@@ -17,6 +17,7 @@ const inventoryCatalog = [
   'tienda.gestionar_precios',
 ] as const;
 const expenses = [
+  'productos.ver',
   'gastos.ver',
   'gastos.registrar',
   'inventario.ingresar_compra',

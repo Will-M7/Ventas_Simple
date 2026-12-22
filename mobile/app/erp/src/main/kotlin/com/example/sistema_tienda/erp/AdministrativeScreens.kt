@@ -57,15 +57,15 @@ internal fun StoreDirectory(api: ErpClient, platform: PlatformUi) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Text("Sucursales", style = MaterialTheme.typography.headlineSmall)
-                Button(onClick = { action = ActionSpec("Guardar sucursal", "stores", fields = storeFields) },
+                StoreButton(onClick = { action = ActionSpec("Guardar sucursal", "stores", fields = storeFields) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("+ Nueva sucursal") }
                 TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Actualizar") }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) LoadingRows(compact = stores.isNotEmpty())
                 if (error.isNotBlank()) InlineMessage(error, true)
                 if (!busy && stores.isEmpty()) Text("No hay sucursales registradas.")
             }
-            itemsIndexed(stores, key = { index, store -> administrationItemKey("stores", store.adminText("id"), index) }) { _, store ->
-                Panel {
+            itemsIndexed(stores, key = { index, store -> administrationItemKey("stores", store.adminText("id"), index) }) { index, store ->
+                Panel(Modifier.enter(index)) {
                     StoreCardContent(store, counters[store.adminText("id")])
                     OutlinedButton(onClick = { perform {
                         api.openStoreContext(AccessibleStore(store.adminText("id"), store.adminText("code"), store.adminText("name")))
@@ -82,13 +82,12 @@ internal fun StoreDirectory(api: ErpClient, platform: PlatformUi) {
             TextButton(onClick = { perform { api.selectStore(null); selected = null } }) { Text("Todas las sucursales") }
             Text(store.adminText("name"), style = MaterialTheme.typography.titleLarge)
             if (error.isNotBlank()) InlineMessage(error, true)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { action = ActionSpec("Editar sucursal", "stores/${store.adminText("id")}", "PATCH", storeFields + bool("is_active", "Activa"), store) }) { Text("Editar sucursal") }
-                listOf("roles" to "Roles de la sucursal", "staff" to "Usuarios de la sucursal", "products" to "Productos", "expenses" to "Gastos", "finance" to "Finanzas de esta sucursal").forEach { (id, label) ->
-                    FilterChip(section == id, { section = id }, label = { Text(label) })
-                }
-            }
-            Box(Modifier.weight(1f)) {
+            TextButton(onClick = { action = ActionSpec("Editar sucursal", "stores/${store.adminText("id")}", "PATCH", storeFields + bool("is_active", "Activa"), store) }) { Text("Editar sucursal") }
+            StoreTabs(listOf(
+                "roles" to "Roles de la sucursal", "staff" to "Usuarios de la sucursal",
+                "products" to "Productos y Stock", "expenses" to "Gastos", "finance" to "Finanzas de esta sucursal",
+            ), section) { section = it }
+            Box(Modifier.weight(1f).enter(screen = true, key = store.adminText("id") to section)) {
                 key(store.adminText("id"), section) {
                     val permissions = api.session.value?.checker
                     if (section == "finance") {

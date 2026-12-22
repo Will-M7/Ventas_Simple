@@ -84,7 +84,7 @@ test('v2.2 upgrades populated 0001–0004 databases without changing hashes, ide
     tx.release();
   }
   await migrate(pool);
-  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
+  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 10);
   assert.equal(await scalar(pool, 'SELECT count(*) FROM users'), 2);
   const users = await rows(
     pool,
@@ -119,10 +119,7 @@ async function fixture(t: TestContext, google = true) {
   const pool = createPool(config);
   await migrate(pool);
   await bootstrap(pool, config);
-  const server = createApp(config, pool, { googleVerify: createGoogleVerifier(config, jwks) }).listen(
-    0,
-    '127.0.0.1',
-  );
+  const server = createApp(config, pool, { googleKeys: jwks }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
@@ -424,4 +421,51 @@ test('v2.2 eight-character passwords apply to bootstrap, creation, own changes a
     200,
   );
   assert.equal((await f.login(u.username)).user.id, u.id);
+});
+
+test('administrator configures Google by password and links, authenticates and unlinks with the new audience', async (t) => {
+  const f = await fixture(t, false);
+  const settings = {
+    enabled: true,
+    client_id: 'web.apps.googleusercontent.com',
+    android_client_id: 'android.apps.googleusercontent.com',
+  };
+  assert.deepEqual((await f.call('/auth/google/config', 'GET')).body, {
+    googleEnabled: false,
+    enabled: false,
+    reason: 'missing_client_id',
+    client_id: null,
+  });
+  assert.equal((await f.call('/settings/google', 'PUT', settings, f.root.token)).status, 403);
+  assert.equal((await f.api('/settings/google', 'PUT', settings)).status, 200);
+  assert.deepEqual((await f.call('/auth/google/config', 'GET')).body, {
+    googleEnabled: true,
+    reason: null,
+    enabled: true,
+    client_id: settings.client_id,
+  });
+  const token = idToken('admin', { aud: settings.client_id, azp: settings.android_client_id });
+  assert.equal(
+    (await f.call('/auth/google/link', 'POST', { id_token: idToken('wrong') }, f.root.token)).status,
+    401,
+  );
+  assert.equal((await f.call('/auth/google/link', 'POST', { id_token: token }, f.root.token)).status, 200);
+  const login = await f.call('/auth/google/login', 'POST', { id_token: token });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.id, f.root.user.id);
+  assert.equal((await f.call('/auth/google/link', 'DELETE', undefined, login.body.token)).status, 200);
+  assert.equal((await f.call('/auth/google/login', 'POST', { id_token: token })).status, 401);
+  const root = await f.login('root');
+  assert.equal(
+    (await f.call('/settings/google', 'PUT', { ...settings, enabled: false }, root.token, root.elevation))
+      .status,
+    200,
+  );
+  assert.equal((await f.call('/auth/google/login', 'POST', { id_token: token })).status, 503);
+  assert.deepEqual((await f.call('/auth/google/config', 'GET')).body, {
+    googleEnabled: false,
+    enabled: false,
+    reason: 'disabled_by_admin',
+    client_id: null,
+  });
 });

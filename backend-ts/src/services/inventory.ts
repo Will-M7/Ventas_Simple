@@ -15,6 +15,7 @@ export async function receiveStock(
   reference: string,
   items: PurchaseItem[],
   notes?: string | null,
+  kind: 'COMPRA' | 'AJUSTE_POSITIVO' = 'COMPRA',
 ) {
   for (const item of items) await activateProduct(tx, store, item.product_id);
   const locked = await stocks(
@@ -37,7 +38,7 @@ export async function receiveStock(
       store,
       product: item.product_id,
       actor,
-      kind: 'COMPRA',
+      kind,
       delta: item.quantity,
       before: st.stock,
       cost: item.unit_cost_cents,

@@ -12,6 +12,7 @@ kotlin {
 }
 dependencies {
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.18")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation(project(":app:shared"))
 
@@ -44,7 +45,12 @@ dependencies {
 }
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests.all {
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    }
     sourceSets.getByName("main").kotlin.directories.add("../erp/src/main/kotlin")
+    sourceSets.getByName("main").resources.directories.add("../../../web-storefront/public/images/brand")
     namespace = "com.example.sistema_tienda"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
@@ -62,6 +68,14 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/shared-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
     buildTypes {

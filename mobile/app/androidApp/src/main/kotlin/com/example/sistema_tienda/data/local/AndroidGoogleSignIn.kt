@@ -1,7 +1,6 @@
 package com.example.sistema_tienda.data.local
 
 import android.app.Activity
-import android.content.MutableContextWrapper
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -16,13 +15,13 @@ import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 class AndroidGoogleSignIn(private val activity: Activity) : GoogleSignIn {
-    override suspend fun idToken(): String {
-        val clientId = BuildConfig.GOOGLE_CLIENT_ID
+    override suspend fun idToken(serverClientId: String): String {
+        val clientId = serverClientId.ifBlank { BuildConfig.GOOGLE_CLIENT_ID }
         if (clientId.isBlank()) throw GoogleAccessException("El acceso con Google aún no está habilitado en esta aplicación. Solicita su activación al administrador.")
         try {
             val option = GetSignInWithGoogleOption.Builder(clientId).setNonce(UUID.randomUUID().toString()).build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-            val credential = CredentialManager.create(activity).getCredential(MutableContextWrapper(activity), request).credential
+            val credential = CredentialManager.create(activity).getCredential(activity, request).credential
             if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                 throw GoogleAccessException("No se pudo verificar la cuenta de Google. Selecciónala nuevamente.")
             return GoogleIdTokenCredential.createFrom(credential.data).idToken

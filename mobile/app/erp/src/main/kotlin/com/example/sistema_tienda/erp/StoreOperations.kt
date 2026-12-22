@@ -62,7 +62,7 @@ internal fun WebOrdersScreen(api: ErpClient) {
                 else
                     combined
                         .sortedByDescending {
-                            java.time.OffsetDateTime.parse(it.string("created_at")).toInstant()
+                            DateTimeParser.parse(it.string("created_at"))?.toInstant()
                         }
                         .drop(offset)
                         .take(30)
@@ -80,26 +80,18 @@ internal fun WebOrdersScreen(api: ErpClient) {
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Pedidos Web", style = MaterialTheme.typography.headlineSmall)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for ((value, label) in
-                listOf(
-                    "PAGADO_RESERVADO" to "Pagados · Por preparar",
-                    "LISTO_RECOJO" to "Listos para recojo",
-                    "PENDIENTE_PAGO" to "Pendientes de pago",
-                    "ENTREGADO" to "Entregados",
-                    "HISTORIAL" to "Historial",
-                )) FilterChip(
-                status == value,
-                {
-                    status = value
-                    offset = 0
-                    selected = null
-                },
-                label = { Text(label) },
-            )
+        StoreTabs(
+            listOf(
+                "PAGADO_RESERVADO" to "Pagados · Por preparar",
+                "LISTO_RECOJO" to "Listos para recojo",
+                "PENDIENTE_PAGO" to "Pendientes de pago",
+                "ENTREGADO" to "Entregados",
+                "HISTORIAL" to "Historial",
+            ), status,
+        ) { value ->
+            status = value
+            offset = 0
+            selected = null
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { refresh++ }, enabled = !busy) { Text("Actualizar") }
@@ -119,16 +111,18 @@ internal fun WebOrdersScreen(api: ErpClient) {
                 Text("Expirar vencidos")
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) LoadingRows(compact = rows.isNotEmpty())
         if (error.isNotBlank()) InlineMessage(error, true)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!busy && rows.isEmpty()) item { Text("No hay pedidos en este estado.") }
-            itemsIndexed(rows, key = { index, row -> administrationItemKey("orders", row.adminText("id"), index) }) { _, order ->
-                Panel {
+            itemsIndexed(rows, key = { index, row -> administrationItemKey("orders", row.adminText("id"), index) }) { index, order ->
+                Panel(Modifier.enter(index)) {
                     Text(order.string("order_code"), style = MaterialTheme.typography.titleMedium)
                     StateLabel(
                         orderStatusLabel(order.string("status")),
-                        order.string("status") in listOf("CANCELADO", "EXPIRADO"),
+                        error = order.string("status") in listOf("CANCELADO", "EXPIRADO"),
+                        success = order.string("status") in listOf("ENTREGADO", "LISTO_RECOJO"),
+                        warning = order.string("status") == "PENDIENTE_PAGO",
                     )
                     Text(
                         "${order.string("customer_name")} · ${order.string("customer_phone")}",
@@ -141,10 +135,7 @@ internal fun WebOrdersScreen(api: ErpClient) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Text(
-                        "S/ ${formatCents(order.long("total_cents")?:0L)}",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    StoreNumber(order.long("total_cents") ?: 0L, style = MaterialTheme.typography.titleLarge)
                     OutlinedButton(
                         onClick = { selected = order },
                         modifier = Modifier.heightIn(min = 48.dp),
@@ -164,7 +155,7 @@ internal fun WebOrdersScreen(api: ErpClient) {
         )
     }
     selected?.let { order ->
-        AlertDialog(
+        StoreDialog(
             onDismissRequest = { selected = null },
             title = { Text(order.string("order_code")) },
             text = {
@@ -209,7 +200,7 @@ internal fun WebOrdersScreen(api: ErpClient) {
                             Text(title)
                         }
                     else
-                        Button(
+                        StoreButton(
                             onClick = {
                                 selected = null
                                 action = command
@@ -274,11 +265,10 @@ internal fun Pager(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         TextButton(onClick = previous, enabled = offset > 0 && !busy) { Text("Anterior") }
-        Text(
-            "${if(total==0L)0 else offset+1}–${minOf(offset+size.toLong(),total)} / $total",
-            Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.labelMedium,
-        )
+        Box(Modifier.padding(top = 12.dp)) {
+            StoreNumber(total, "${if(total==0L)0 else offset+1}–${minOf(offset+size.toLong(),total)} / ",
+                money = false, style = MaterialTheme.typography.labelMedium)
+        }
         TextButton(onClick = next, enabled = offset + 30 < total && offset < 999970 && !busy) {
             Text("Siguiente")
         }
@@ -342,12 +332,12 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
                 Text("Filtrar")
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) LoadingRows(compact = rows.isNotEmpty())
         if (error.isNotBlank()) InlineMessage(error, true)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!busy && rows.isEmpty()) item { Text("No hay ventas en este período.") }
-            itemsIndexed(rows, key = { index, row -> administrationItemKey("sales", row.adminText("id"), index) }) { _, sale ->
-                Panel {
+            itemsIndexed(rows, key = { index, row -> administrationItemKey("sales", row.adminText("id"), index) }) { index, sale ->
+                Panel(Modifier.enter(index)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             "${sale.string("receipt_series")}-${sale.long("receipt_number")?:0}",
@@ -360,10 +350,7 @@ internal fun SalesHistoryScreen(api: ErpClient, platform: PlatformUi) {
                             localBusinessTime(sale.string("created_at"))).filter(String::isNotBlank).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Text(
-                        "S/ ${formatCents(sale.long("total_cents")?:0L)}",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    StoreNumber(sale.long("total_cents") ?: 0L, style = MaterialTheme.typography.titleLarge)
                     sale.string("customer_name").takeIf(String::isNotBlank)?.let { Text(it) }
                     OutlinedButton(onClick = { selected = sale }) { Text("Ver detalle") }
                 }

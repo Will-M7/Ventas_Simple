@@ -8,7 +8,12 @@ import { uuid } from '../utils/validation.js';
 import type { Config } from '../config/index.js';
 import { MAX_UPLOAD_BYTES } from '../utils/uploads.js';
 const slots = new Semaphore(2, 'invalid_image');
-export async function normalizeImage(bytes: Buffer, mime: string, resizeToFit = false): Promise<Buffer> {
+export async function normalizeImage(
+  bytes: Buffer,
+  mime: string,
+  resizeToFit = false,
+  maxSide?: number,
+): Promise<Buffer> {
   try {
     return await slots.run(async () => {
       if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error('limit');
@@ -45,7 +50,10 @@ export async function normalizeImage(bytes: Buffer, mime: string, resizeToFit = 
         throw new Error('pixels');
       const { data, info } = await image.rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       const raw = { width: info.width, height: info.height, channels: info.channels };
-      let output = await sharp(data, { raw }).png().toBuffer();
+      const pngOutput = sharp(data, { raw });
+      if (maxSide && Math.max(info.width, info.height) > maxSide)
+        pngOutput.resize(maxSide, maxSide, { fit: 'inside' });
+      let output = await pngOutput.png().toBuffer();
       // A camera JPEG can grow when it is normalized to the catalog's PNG format.
       if (resizeToFit && output.length > MAX_UPLOAD_BYTES) {
         const scale = Math.sqrt((MAX_UPLOAD_BYTES * 0.8) / data.length);

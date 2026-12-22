@@ -1,6 +1,8 @@
 package com.example.sistema_tienda.ui
 
 import com.example.sistema_tienda.BuildConfig
+import com.example.sistema_tienda.erp.StoreButton
+import com.example.sistema_tienda.erp.StoreDialog
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -111,7 +113,7 @@ class BarcodeFeedback : AutoCloseable {
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnCode by rememberUpdatedState(onCode)
     val currentBeep by rememberUpdatedState(beepOnDecode)
-    val feedback = rememberBarcodeFeedback()
+    val feedback by rememberUpdatedState(if (beepOnDecode) rememberBarcodeFeedback() else null)
     var allowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var requested by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -180,7 +182,7 @@ class BarcodeFeedback : AutoCloseable {
                         onError = { error = "No se pudo iniciar la cámara." },
                         onZoom = { zoom = it },
                         onDetected = { value ->
-                            if (currentBeep) feedback.accepted()
+                            if (currentBeep) feedback?.accepted()
                             currentOnCode(value)
                         }
                     )
@@ -228,11 +230,11 @@ class BarcodeFeedback : AutoCloseable {
         }
         error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(top = 220.dp)) }
     }
-    if (manual) AlertDialog(
+    if (manual) StoreDialog(
         onDismissRequest = { manual = false },
         title = { Text("Ingresar código manualmente") },
         text = { OutlinedTextField(manualValue, { manualValue = it }, label = { Text("Código") }, singleLine = true) },
-        confirmButton = { Button(enabled = manualValue.isNotBlank(), onClick = {
+        confirmButton = { StoreButton(enabled = manualValue.isNotBlank(), onClick = {
             manual = false
             onManualCode?.invoke(manualValue.trim()) ?: onCode(manualValue.trim())
         }) { Text("Continuar") } },

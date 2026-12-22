@@ -2,8 +2,6 @@ package com.example.sistema_tienda.erp
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,13 +16,12 @@ import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 enum class LabelFormat(val title: String) { CODE128("Code-128"), EAN13("EAN-13") }
 
-class BarcodeLabel(val name: String, val value: String, val modules: BooleanArray) {
+class BarcodeLabel(val name: String, val value: String, val modules: BooleanArray, val priceCents: Long = 0) {
+    val priceText get() = "S/ ${formatCents(priceCents)}"
     fun bars(): List<IntRange> = buildList {
         var start = -1
         for (index in modules.indices) {
@@ -53,7 +50,7 @@ internal fun generatedBarcode(format: LabelFormat): String = when (format) {
     }
 }
 
-internal fun barcodeLabel(name: String, raw: String, format: LabelFormat): BarcodeLabel {
+internal fun barcodeLabel(name: String, raw: String, format: LabelFormat, priceCents: Long = 0): BarcodeLabel {
     val input = raw.trim()
     val value: String
     val pattern: BooleanArray
@@ -61,7 +58,7 @@ internal fun barcodeLabel(name: String, raw: String, format: LabelFormat): Barco
         LabelFormat.CODE128 -> {
             require(input.length in 1..64 && input.all { it in ' '..'~' }) { "Code-128 admite hasta 64 caracteres ASCII imprimibles" }
             value = input
-            pattern = Code128Writer().encode(value)
+            pattern = if (value.matches(Regex("[0-9]{8}")) && validEan(value)) com.google.zxing.oned.EAN8Writer().encode(value) else Code128Writer().encode(value)
         }
         LabelFormat.EAN13 -> {
             require(input.matches(Regex("[0-9]{12,13}"))) { "EAN-13 admite 12 o 13 dígitos" }
@@ -74,7 +71,7 @@ internal fun barcodeLabel(name: String, raw: String, format: LabelFormat): Barco
     val margin = 12 // quiet zone on each side
     val modules = BooleanArray(pattern.size + margin * 2)
     pattern.copyInto(modules, destinationOffset = margin)
-    return BarcodeLabel(name.trim().ifBlank { "Producto" }, value, modules)
+    return BarcodeLabel(name.trim().ifBlank { "Producto" }, value, modules, priceCents)
 }
 
 internal fun barcodeLabelPdf(labels: List<BarcodeLabel>): ByteArray {
@@ -103,7 +100,7 @@ internal fun barcodeLabelPdf(labels: List<BarcodeLabel>): ByteArray {
                 label.bars().forEach { bar ->
                     append("${measure(origin + bar.first * module)} ${y + 18} ${measure(bar.count() * module)} 38 re f\n")
                 }
-                append("BT /F1 9 Tf ${measure(x + 11)} ${y + 5} Td (${pdfText(label.value)}) Tj ET\n")
+                append("BT /F1 9 Tf ${measure(x + 11)} ${y + 5} Td (${pdfText(label.priceText)}) Tj ET\n")
             }
         }
         objects += "<< /Length ${content.toByteArray(encoding).size} >>\nstream\n${content}endstream"
@@ -122,77 +119,55 @@ internal fun barcodeLabelPdf(labels: List<BarcodeLabel>): ByteArray {
 }
 
 @Composable
-internal fun BarcodeLabelsScreen(api: ErpClient, platform: PlatformUi) {
-    var format by remember { mutableStateOf(LabelFormat.CODE128) }
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var choosing by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<List<BarcodeLabel>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+private fun BarcodePreview(label: BarcodeLabel) {
+    Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label.name, color = Color.Black, style = MaterialTheme.typography.titleMedium)
+            Canvas(Modifier.fillMaxWidth().height(84.dp)) {
+                val step = size.width / label.modules.size
+                label.bars().forEach { bar ->
+                    drawRect(Color.Black, Offset(bar.first * step, 0f), Size(bar.count() * step, size.height))
+                }
+            }
+            Text(label.priceText, color = Color.Black, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+internal fun ProductBarcodeDetails(name: String, code: String, priceCents: Long, platform: PlatformUi) {
+    val label = remember(name, code, priceCents) {
+        val ean = code.length == 13 && code.all(Char::isDigit) && runCatching { eanCheckDigit(code.take(12)) == code.last() - '0' }.getOrDefault(false)
+        runCatching { barcodeLabel(name, code, if (ean) LabelFormat.EAN13 else LabelFormat.CODE128, priceCents) }.getOrNull()
+    }
+    if (label == null) {
+        Text(code.ifBlank { "Sin código de barras" })
+        return
+    }
     val scope = rememberCoroutineScope()
-    val computed = remember(name, code, format) { runCatching { barcodeLabel(name, code, format) } }
-    val label = computed.getOrNull()
-    fun export(pdf: Boolean, share: Boolean = false) {
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    fun export(share: Boolean) {
+        busy = true
+        message = ""
         scope.launch {
-            busy = true
-            notice = ""
-            error = ""
             try {
-                val bytes = if (pdf) withContext(Dispatchers.Default) { barcodeLabelPdf(sheet.ifEmpty { listOf(requireNotNull(label)) }) }
-                    else platform.labelPng(requireNotNull(label))
-                val mime = if (pdf) "application/pdf" else "image/png"
-                val filename = if (pdf) "planilla-etiquetas.pdf" else "codigo-de-barras.png"
-                if (share) requireNotNull(platform.shareLabel)(bytes, mime, filename)
-                else if (platform.saveLabel(bytes, mime, filename)) notice = "Archivo guardado."
+                val bytes = platform.labelPng(label)
+                val file = "codigo-" + code.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".png"
+                if (share) requireNotNull(platform.shareLabel)(bytes, "image/png", file)
+                else if (platform.downloadLabel != null) {
+                    platform.downloadLabel.invoke(bytes, file)
+                    message = "Código guardado en Pictures/SistemaTienda."
+                } else if (platform.saveLabel(bytes, "image/png", file)) message = "Código guardado."
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "No se pudo exportar el archivo." }
+            catch (_: Exception) { message = "No se pudo exportar el código de barras." }
             finally { busy = false }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("fields") {
-            LabeledChoice("Formato", format.name, LabelFormat.entries.map { it.name to it.title }, !busy) { format = LabelFormat.valueOf(it) }
-            OutlinedTextField(name, { name = it.take(200) }, label = { Text("Nombre del producto") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(code, { code = it.take(64) }, label = { Text("Código de barras") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-            TextButton(enabled = !busy, onClick = { choosing = !choosing }) { Text("Elegir producto") }
-            if (choosing) ProductSearch(api, !busy, include = { it.is_active }, onPick = { product ->
-                name = product.name
-                code = product.barcode.orEmpty()
-                format = if (code.length in 12..13 && runCatching { barcodeLabel(name, code, LabelFormat.EAN13) }.isSuccess) LabelFormat.EAN13 else LabelFormat.CODE128
-                choosing = false
-            })
-            Button(enabled = !busy, onClick = { code = generatedBarcode(format) }) { Text("Generar código automático") }
-        }
-        if (label != null) item("preview") {
-            Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label.name, color = Color.Black, style = MaterialTheme.typography.titleMedium)
-                    Canvas(Modifier.fillMaxWidth().height(84.dp)) {
-                        val step = size.width / label.modules.size
-                        label.bars().forEach { bar ->
-                            drawRect(Color.Black, Offset(bar.first * step, 0f), Size(bar.count() * step, size.height))
-                        }
-                    }
-                    Text(label.value, color = Color.Black)
-                }
-            }
-            OutlinedButton(enabled = !busy, onClick = { export(false) }) { Text("Guardar PNG") }
-            if (platform.shareLabel != null) OutlinedButton(enabled = !busy, onClick = { export(false, true) }) { Text("Compartir PNG") }
-            OutlinedButton(enabled = !busy && sheet.size < 100, onClick = { sheet = sheet + label }) { Text("Agregar etiqueta a la planilla") }
-        }
-        if (label == null && code.isNotBlank()) item("invalid") { Text(computed.exceptionOrNull()?.message.orEmpty()) }
-        item("pdf") {
-            Button(enabled = !busy && (sheet.isNotEmpty() || label != null), onClick = { export(true) }) { Text("Guardar planilla PDF") }
-            if (notice.isNotBlank()) Text(notice)
-            if (error.isNotBlank()) InlineMessage(error, true)
-        }
-        itemsIndexed(sheet, key = { index, _ -> "label:$index" }) { index, item ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${item.name} · ${item.value}", Modifier.weight(1f))
-                TextButton(enabled = !busy, onClick = { sheet = sheet.filterIndexed { i, _ -> i != index } }) { Text("Quitar") }
-            }
-        }
+    BarcodePreview(label)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(enabled = !busy, onClick = { export(false) }) { Text("Descargar") }
+        if (platform.shareLabel != null) TextButton(enabled = !busy, onClick = { export(true) }) { Text("Compartir") }
     }
+    if (message.isNotBlank()) Text(message)
 }

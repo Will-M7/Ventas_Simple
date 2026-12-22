@@ -3,9 +3,6 @@ package com.example.sistema_tienda.erp
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** Only server-confirmed, immutable item snapshots enter a receipt. Never current catalog prices. */
 data class ReceiptStore(val id: String, val code: String, val name: String, val address: String = "", val phone: String = "")
@@ -24,13 +21,13 @@ data class SaleReceipt(
     val status: String = "COMPLETADA",
     val itemsAvailable: Boolean = true,
     val customerPhone: String? = null,
+    val cashierName: String? = null,
 ) {
     val reference get() = "$series-${number.toString().padStart(6, '0')}"
-    val localDate get() = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").withZone(ZoneId.of("America/Lima")).format(Instant.parse(createdAt))
+    val localDate get() = DateTimeParser.display(createdAt, includeSeconds = true)
     fun validated(): SaleReceipt {
         require(number > 0 && totalCents >= 0 && cashCents in 0..totalCents) { "Los importes del comprobante no son válidos" }
         require(store.id.isNotBlank() && id.isNotBlank() && series.isNotBlank()) { "Faltan datos del comprobante" }
-        Instant.parse(createdAt)
         if (itemsAvailable) {
             require(items.isNotEmpty()) { "Falta el detalle de productos de esta venta" }
             val sum = items.fold(0L) { sum, item ->
@@ -47,6 +44,12 @@ data class SaleReceipt(
     companion object {
         fun fromSale(sale: JsonObject, store: ReceiptStore): SaleReceipt {
             require(sale.string("store_id") == store.id) { "La venta pertenece a otra sucursal" }
+            val branch = sale.get("store")?.takeIf { it.isJsonObject }?.asJsonObject
+            val snapshot = if (branch?.string("id") == store.id) ReceiptStore(
+                store.id, branch.string("code").ifBlank { store.code }, branch.string("name").ifBlank { store.name },
+                branch.string("address").ifBlank { store.address }, branch.string("phone").ifBlank { store.phone },
+            ) else store
+            val cashier = sale.get("cashier")?.takeIf { it.isJsonObject }?.asJsonObject?.string("full_name")
             val rows = sale.get("items")?.takeIf { it.isJsonArray }?.asJsonArray
             val hasDetails = rows != null && rows.size() > 0 && rows.all { it.isJsonObject }
             val lines = if (hasDetails) rows.map { row ->
@@ -57,9 +60,9 @@ data class SaleReceipt(
                 )
             } else emptyList()
             return SaleReceipt(
-                sale.string("id"), store, sale.string("receipt_series"), requireNotNull(sale.string("receipt_number").toLongOrNull()),
+                sale.string("id"), snapshot, sale.string("receipt_series"), requireNotNull(sale.string("receipt_number").toLongOrNull()),
                 sale.string("created_at"), sale.string("channel"), sale.string("payment_method"), sale.string("cash_amount_cents").ifBlank { "0" }.toLong(),
-                requireNotNull(sale.long("total_cents")), lines, sale.string("status").ifBlank { "COMPLETADA" }, hasDetails,
+                requireNotNull(sale.long("total_cents")), lines, sale.string("status").ifBlank { "COMPLETADA" }, hasDetails, cashierName = cashier,
             ).validated()
         }
     }
@@ -105,6 +108,7 @@ object TicketFormatter {
             text(receipt.reference, TicketAlignment.CENTER, true)
             if (receipt.status == "ANULADA") text("VENTA ANULADA", TicketAlignment.CENTER, true)
             text("Fecha: ${receipt.localDate}")
+            receipt.cashierName?.takeIf(String::isNotBlank)?.let { text("Cajero: $it") }
             text("Canal: ${if (receipt.channel == "WEB") "Web" else "Tienda (POS)"}")
             text("Pago: ${displayValue(receipt.paymentMethod)}")
             text("-".repeat(width))

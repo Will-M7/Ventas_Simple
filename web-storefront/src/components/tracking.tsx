@@ -12,7 +12,15 @@ import {
 import { api } from "@/lib/api";
 import { normalizePhone, type Order, type Receipt } from "@/lib/domain";
 import { recentReceipts } from "@/lib/storage";
-import { Header, Footer, Notice, Deadline, OrderSummary, CopyCode } from "./ui";
+import {
+  Header,
+  Footer,
+  Notice,
+  Loading,
+  Deadline,
+  OrderSummary,
+  CopyCode,
+} from "./ui";
 const steps = [
   [
     "PENDIENTE_PAGO",
@@ -166,7 +174,7 @@ export function Tracking() {
                   placeholder="El que registraste en tu pedido"
                 />
               </label>
-              <button className="button wide" disabled={busy}>
+              <button className="button wide" aria-busy={busy} disabled={busy}>
                 {busy ? "Consultando…" : "Consultar pedido"}
               </button>
               <p className="small">
@@ -215,7 +223,7 @@ export function Tracking() {
                     </p>
                   </div>
                 ) : (
-                  <ol className="timeline">
+                  <ol className="timeline" key={order.order_code}>
                     {steps.map(([status, title, description, Icon], index) => (
                       <li
                         key={status}
@@ -241,6 +249,7 @@ export function Tracking() {
                 <div className="refresh-controls">
                   <button
                     className="button secondary"
+                    aria-busy={busy}
                     disabled={busy}
                     onClick={() =>
                       credentials &&
@@ -264,6 +273,8 @@ export function Tracking() {
                 </div>
                 <OrderSummary order={order} />
               </div>
+            ) : busy ? (
+              <Loading />
             ) : (
               <div className="tracking-empty">
                 <Package size={65} strokeWidth={1} />

@@ -16,6 +16,57 @@ class AccessV22Test {
     private fun session(role: String = "SUPER_ADMIN", root: Boolean = true) = """{"token":"session-token","expires_in":604800,"user":{"id":"$uid","username":"ana","full_name":"Ana","system_role":"$role","is_root_admin":$root,"global_screens":["sucursales","usuarios","finanzas_globales","auditoria"],"has_google_linked":true,"google_email":"ana@gmail.com"},"accessible_stores":[{"id":"$sid","code":"T1","name":"Centro","permissions":[]}]}"""
     private fun response(body: String, status: Int = 200) = MockResponse().setResponseCode(status).setHeader("Content-Type","application/json").setBody(body)
 
+    @Test fun googleUsesTheServersPublicClientIdBeforeLogin() = runBlocking {
+        MockWebServer().use { server ->
+            val api = ErpClient(MemoryLocal())
+            api.saveHost(server.url("/").toString())
+            val web = "web.apps.googleusercontent.com"
+            val platform = PlatformUi(image = {}, imagePicker = {}, scanner = { _, _ -> },
+                googleSignIn = GoogleSignIn { clientId ->
+                    assertEquals(web, clientId)
+                    "signed-test-id"
+                })
+            server.enqueue(response("""{"enabled":true,"client_id":"$web"}"""))
+            assertEquals("signed-test-id", platform.googleToken(api))
+            val request = server.takeRequest()
+            assertEquals("/api/v2/auth/google/config", request.path)
+            assertNull(request.getHeader("Authorization"))
+            server.enqueue(response("""{"googleEnabled":false,"reason":"missing_client_id","client_id":null}"""))
+            assertEquals(MISSING_GOOGLE_CLIENT, runCatching { platform.googleToken(api) }.exceptionOrNull()?.message)
+            server.enqueue(response("""{"googleEnabled":false,"reason":"disabled_by_admin","client_id":null}"""))
+            assertEquals(GOOGLE_DISABLED, runCatching { platform.googleToken(api) }.exceptionOrNull()?.message)
+            server.enqueue(response("""{"googleEnabled":true,"client_id":"$web"}"""))
+            assertEquals("signed-test-id", platform.googleToken(api))
+        }
+    }
+
+    @Test fun assignmentManagementUsesTheCorrectBranchAndProtectsTheCurrentAdmin() = runBlocking {
+        MockWebServer().use { server ->
+            val api = ErpClient(MemoryLocal())
+            api.saveHost(server.url("/").toString())
+            server.enqueue(response(session(root = false)))
+            api.login("ana", "12345678")
+            val admin = JsonParser.parseString(session(root = false)).asJsonObject.getAsJsonObject("user")
+            assertFalse(recordActions(api, "users", admin).any {
+                it.method == "DELETE" && it.path == "users/$uid" || it.kind == "admin_access" || it.path.endsWith("/status")
+            })
+            val employee = java.util.UUID.randomUUID().toString()
+            val assignment = java.util.UUID.randomUUID().toString()
+            val user = JsonParser.parseString("""{"id":"$employee","is_active":true,"system_role":"NONE",
+                "assignments":[{"store_id":"$sid","assignment_id":"$assignment","is_active":true}]}""").asJsonObject
+            val actions = recordActions(api, "users", user)
+            val remove = "stores/$sid/assignments/$assignment"
+            assertTrue(actions.any { it.method == "DELETE" && it.path == remove && it.title == "Quitar de sucursal" })
+            assertTrue(actions.any { it.path == "users/$employee" && it.method == "DELETE" && !it.warning.isNullOrBlank() })
+            api.selectStore(sid)
+            assertFalse(pageActions(api, "staff").any { it.path.endsWith("assignments") })
+            val staff = JsonParser.parseString("""{"id":"$assignment","user_id":"$employee","is_active":true}""").asJsonObject
+            assertTrue(recordActions(api, "staff", staff).any {
+                it.method == "DELETE" && it.path == remove && it.title == "Quitar de esta sucursal"
+            })
+        }
+    }
+
     @Test fun googleLoginUsesTheSamePersistentSessionAndNeverStoresTheIdentityToken() = runBlocking {
         MockWebServer().use { server ->
             val local = MemoryLocal(); val api = ErpClient(local)
@@ -94,7 +145,7 @@ class AccessV22Test {
             val protectedActions = recordActions(api,"users",root)
             assertFalse(protectedActions.any { it.path.endsWith("/status") || it.kind == "admin_access" || it.path == "users/$uid" && it.method == "DELETE" })
             assertTrue(protectedActions.any { it.path.endsWith("reset-password") })
-            val peer = root.deepCopy().apply { addProperty("is_root_admin",false) }
+            val peer = root.deepCopy().apply { addProperty("id", "33333333-3333-4333-8333-333333333333"); addProperty("is_root_admin",false) }
             val actions = recordActions(api,"users",peer)
             assertTrue(actions.any { it.kind == "admin_access" })
             assertTrue(actions.any { it.path.endsWith("google-link") && it.method == "DELETE" })
@@ -132,7 +183,7 @@ class AccessV22Test {
 
     @Test fun missingGoogleConfigurationAndAuditSummariesUsePlainSpanishAndExactCents() {
         val error = googleAccessError(ApiError(503,"google_not_configured","falta GOOGLE_CLIENT_ID"))
-        assertTrue(error.contains("servidor")); assertFalse(error.contains("GOOGLE_CLIENT_ID"))
+        assertTrue(error.contains("servidor")); assertTrue(error.contains("GOOGLE_CLIENT_ID"))
         val event = JsonParser.parseString("""{"event_type":"VENTA","store_name":"Sucursal Centro","details":{"total_cents":4500}}""").asJsonObject
         assertEquals("Venta en Sucursal Centro · S/ 45.00",auditEventSummary(event))
         assertEquals("09/12/2026 22:00",localBusinessTime("2026-12-10T03:00:00Z"))

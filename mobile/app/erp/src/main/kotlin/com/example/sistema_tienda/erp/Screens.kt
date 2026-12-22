@@ -24,13 +24,11 @@ val STORE_SCREENS = listOf(
     StoreScreenDefinition("kardex", "Kárdex", listOf("inventario.ver_kardex", "productos.ver"), listOf("inventario.ver_kardex")),
     StoreScreenDefinition("dashboard", "Finanzas de Tienda", listOf("dashboard.finanzas_tienda"), listOf("dashboard.finanzas_tienda"), listOf("finanzas_tienda")),
     StoreScreenDefinition("staff", "Personal y Pagos", listOf("personal.ver", "personal.registrar_pago"), listOf("personal.ver", "personal.registrar_pago"), listOf("personal")),
-    // The server uses its existing productos screen to grant read access for labels.
-    StoreScreenDefinition("barcodes", "Códigos de barras", listOf("productos.ver"), emptyList(), listOf("productos")),
     StoreScreenDefinition("profile", "Perfil", emptyList(), emptyList()),
 )
 
 fun selectedStoreScreens(permissions: Collection<String>, apiScreens: Collection<String> = emptyList()): List<String> = STORE_SCREENS.filter { screen ->
-    screen.id == "profile" || (screen.id == "barcodes" && "productos" in apiScreens) || screen.access.any(permissions::contains) ||
+    screen.id == "profile" || (screen.id == "inventory_catalog" && "productos" in apiScreens) || screen.access.any(permissions::contains) ||
         (screen.id == "inventory_catalog" && "productos.ver" in permissions && "productos" !in apiScreens &&
             STORE_SCREENS.none { it.id != "inventory_catalog" && it.access.any(permissions::contains) })
 }.map { it.id }

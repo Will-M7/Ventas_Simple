@@ -1,3 +1,4 @@
+import { productSearch } from '../services/product-search.js';
 import express, { type Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { type Context, scope, scoped } from './context.js';
@@ -62,15 +63,17 @@ export function publicRoutes(r: Router, c: Context, json: RequestHandler): void 
     const p = page(req.query),
       args = [store, p.q === undefined ? null : `%${p.q}%`, p.category_id ?? null],
       where =
-        'sp.store_id=$1 AND p.is_active AND sp.is_active AND sp.is_available_web AND ($2::text IS NULL OR p.sku ILIKE $2 OR p.barcode ILIKE $2 OR p.name ILIKE $2 OR p.brand ILIKE $2) AND ($3::uuid IS NULL OR p.category_id=$3)',
+        'sp.store_id=$1 AND p.is_active AND sp.is_active AND sp.is_available_web AND ' +
+        productSearch('$2') +
+        ' AND ($3::uuid IS NULL OR p.category_id=$3)',
       total = await scalar<number>(
         c.pool,
-        'SELECT count(*) FROM products p JOIN store_products sp ON sp.product_id=p.id WHERE ' + where,
+        'SELECT count(*) FROM catalog_products p JOIN store_products sp ON sp.product_id=p.id WHERE ' + where,
         args,
       );
     const items = await jsonRows(
       c.pool,
-      "SELECT jsonb_build_object('product_id',p.id,'sku',p.sku,'barcode',p.barcode,'name',p.name,'description',p.description,'brand',p.brand,'category_id',p.category_id,'category_name',c.name,'sale_price_cents',sp.sale_price_cents,'available_stock',GREATEST(sp.stock,0),'in_stock',sp.stock>0,'has_image',p.image_path IS NOT NULL) FROM products p JOIN store_products sp ON sp.product_id=p.id LEFT JOIN categories c ON c.id=p.category_id AND c.is_active WHERE " +
+      "SELECT jsonb_build_object('product_id',p.id,'sku',p.sku,'barcode',p.barcode,'name',p.name,'description',p.description,'brand',p.brand_name,'brand_name',p.brand_name,'brand_logo_url',p.brand_logo_url,'category_id',p.category_id,'category_name',p.category_name,'sale_price_cents',sp.sale_price_cents,'available_stock',GREATEST(sp.stock,0),'in_stock',sp.stock>0,'has_image',p.image_path IS NOT NULL,'image_version',md5(p.image_path)) FROM catalog_products p JOIN store_products sp ON sp.product_id=p.id WHERE " +
         where +
         ' ORDER BY p.name,p.id LIMIT $4 OFFSET $5',
       [...args, p.limit, p.offset],
@@ -191,6 +194,30 @@ export function internalWebRoutes(r: Router, c: Context): void {
             ].some(([from, to]) => old.status === from && input.status === to)
           )
             throw conflict('Transición operativa de pedido inválida');
+          // Payment already posted the sale and reserved stock. Delivery must never debit it again.
+          if (input.status === 'ENTREGADO') {
+            const fulfilled = await scalar<boolean>(
+              tx,
+              `SELECT EXISTS (
+              SELECT 1 FROM sales s
+              JOIN web_orders o ON o.sale_id=s.id AND o.store_id=s.store_id
+              WHERE o.id=$1 AND o.store_id=$2 AND s.channel='WEB' AND s.status='COMPLETADA'
+                AND o.total_cents=s.total_cents
+                AND EXISTS (SELECT 1 FROM web_order_items i WHERE i.web_order_id=o.id)
+                AND NOT EXISTS (
+                  SELECT 1 FROM web_order_items i
+                  WHERE i.web_order_id=o.id AND NOT EXISTS (
+                    SELECT 1 FROM inventory_movements m
+                    WHERE m.store_id=o.store_id AND m.reference_id=s.id AND m.product_id=i.product_id
+                      AND m.movement_type='VENTA_WEB' AND m.quantity_delta=-i.quantity
+                  )
+                )
+            )`,
+              [id, s.store],
+            );
+            if (!fulfilled)
+              throw conflict('No se pudo verificar la venta y la salida de inventario de esta sucursal');
+          }
           await tx.query('UPDATE web_orders SET status=$3 WHERE id=$1 AND store_id=$2', [
             id,
             s.store,

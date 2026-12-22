@@ -27,6 +27,11 @@ class ScannerApiTest {
             assertEquals("0", first.queryParameter("offset"))
             assertEquals("30", second.queryParameter("offset"))
             assertTrue(first.encodedPath.contains(store))
+            assertEquals("true", first.queryParameter("for_sale"))
+            server.enqueue(MockResponse().setBody("""{"items":[{"id":"wrong","store_id":"another","sku":"SKU_31","name":"Otra sucursal","stock":20,"sale_price_cents":500,"is_active":true,"is_configured":true}],"total":1}"""))
+            assertTrue(runCatching { api.findScannedProduct("SKU_31") }.exceptionOrNull() is IllegalStateException)
+            server.enqueue(MockResponse().setBody("""{"items":[{"id":"sold","store_id":"$store","sku":"SKU_31","name":"Vendido","stock":0,"sale_price_cents":100,"is_active":true,"is_configured":true}],"total":1}"""))
+            assertTrue(runCatching { api.findScannedProduct("SKU_31") }.isFailure)
         }
     }
     @Test fun receiptStorageFailureKeepsTheOriginalPendingSaleAndRetryIdentifier() {

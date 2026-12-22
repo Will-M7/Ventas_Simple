@@ -44,5 +44,5 @@ internal fun StoreCardContent(store: JsonObject, counters: String?) {
     Text(store.adminText("name").ifBlank { "Sucursal sin nombre" }, style = MaterialTheme.typography.titleMedium)
     store.adminText("code").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     StateLabel(if (store.adminFlag("is_active", true)) "Activa" else "Inactiva")
-    Text(counters ?: "Cargando contadores…", style = MaterialTheme.typography.bodySmall)
+    if (counters == null) LoadingRows(compact = true) else Text(counters, style = MaterialTheme.typography.bodySmall)
 }

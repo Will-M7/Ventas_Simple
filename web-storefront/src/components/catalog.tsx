@@ -5,6 +5,7 @@ import {
   ShoppingBag,
   Search,
   Plus,
+  Check,
   Minus,
   X,
   Trash2,
@@ -21,23 +22,36 @@ import {
 } from "@/lib/domain";
 import { selectedStore } from "@/lib/storage";
 import { useBasket } from "@/lib/use-basket";
+import { AnimatedNumber, SelectionLine, useHeader, useReveal } from "./motion";
 import { Brand, Footer, Notice, Loading, Empty } from "./ui";
 export function ProductImage({ product }: { product: Product }) {
-  const [failed, setFailed] = useState(false);
+  const logo = api.logo(product.brand_logo_url);
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const src = api.image(product.product_id, product.image_version);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   return (
     <div className="product-image">
-      {product.has_image && !failed ? (
+      {product.has_image && failedSrc !== src ? (
         /* Public images intentionally use the API origin, including LAN deployments. */ <img
-          src={api.image(product.product_id)}
+          src={src}
           alt={product.name}
           loading="lazy"
-          onError={() => setFailed(true)}
+          onError={() => setFailedSrc(src)}
         />
       ) : (
         <div className="product-placeholder">
           <Package size={45} strokeWidth={1} />
-          <span>cerca.</span>
+          <span>mayis</span>
         </div>
+      )}
+      {logo && failedLogo !== logo && (
+        <img
+          className="brand-logo"
+          alt={product.brand_name || "Logo de marca"}
+          src={logo}
+          loading="lazy"
+          onError={() => setFailedLogo(logo)}
+        />
       )}
     </div>
   );
@@ -58,6 +72,8 @@ export function Catalog({ storeId }: { storeId: string }) {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const grid = useReveal<HTMLDivElement>(loading);
+  const header = useHeader();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -145,8 +161,10 @@ export function Catalog({ storeId }: { storeId: string }) {
         };
       });
       setToast(`${product.name} agregado al carrito`);
+      return true;
     } catch (e) {
       setToast(e instanceof Error ? e.message : "No se pudo agregar.");
+      return false;
     }
   }
   function adjust(item: CartItem, quantity: number) {
@@ -183,7 +201,7 @@ export function Catalog({ storeId }: { storeId: string }) {
   }
   return (
     <>
-      <header className="catalog-header">
+      <header className="catalog-header" ref={header}>
         <div className="container catalog-top">
           <Brand />
           <div className="active-store">
@@ -203,7 +221,9 @@ export function Catalog({ storeId }: { storeId: string }) {
           >
             <ShoppingBag size={19} />
             <span>Mi carrito</span>
-            <b>{count}</b>
+            <b>
+              <AnimatedNumber value={count} />
+            </b>
           </button>
         </div>
         <div className="container">
@@ -211,7 +231,7 @@ export function Catalog({ storeId }: { storeId: string }) {
             <Search size={21} />
             <input
               aria-label="Buscar productos"
-              placeholder="¿Qué necesitas hoy? Busca por nombre, marca o código"
+              placeholder="¿Qué necesitas hoy? Busca por nombre, categoría, marca o código"
               value={q}
               maxLength={200}
               onChange={(e) => setQ(limitSearch(e.target.value))}
@@ -228,6 +248,7 @@ export function Catalog({ storeId }: { storeId: string }) {
           </label>
           <nav className="categories" aria-label="Categorías">
             <button
+              aria-pressed={!category}
               className={!category ? "selected" : ""}
               onClick={() => {
                 setCategory("");
@@ -239,6 +260,7 @@ export function Catalog({ storeId }: { storeId: string }) {
             {categories.map((c) => (
               <button
                 key={c.id}
+                aria-pressed={category === c.id}
                 className={category === c.id ? "selected" : ""}
                 onClick={() => {
                   setCategory(c.id);
@@ -248,6 +270,7 @@ export function Catalog({ storeId }: { storeId: string }) {
                 {c.name}
               </button>
             ))}
+            <SelectionLine selected={category} />
           </nav>
         </div>
       </header>
@@ -268,11 +291,14 @@ export function Catalog({ storeId }: { storeId: string }) {
           <div>
             <h2>
               {query
-                ? `Resultados para “${query}”`
+                ? "Resultados de búsqueda"
                 : categories.find((c) => c.id === category)?.name ||
                   "Explora tu tienda"}
             </h2>
-            <p>{total} productos · Precios de esta sucursal</p>
+            <p>
+              <AnimatedNumber value={total} /> productos · Precios de esta
+              sucursal
+            </p>
           </div>
           <span className="availability-note">
             <span /> Stock actualizado al consultar
@@ -298,10 +324,10 @@ export function Catalog({ storeId }: { storeId: string }) {
             </button>
           </Notice>
         ) : loading ? (
-          <Loading />
+          <Loading layout="product" />
         ) : products.length ? (
           <>
-            <div className="product-grid">
+            <div className="product-grid" ref={grid}>
               {products.map((product) => (
                 <ProductCard
                   key={`${product.product_id}:${product.available_stock}:${product.sale_price_cents}`}
@@ -364,7 +390,10 @@ export function Catalog({ storeId }: { storeId: string }) {
           <div>
             <span className="eyebrow">{store?.name}</span>
             <h2>
-              Tu carrito <span>({count})</span>
+              Tu carrito{" "}
+              <span>
+                (<AnimatedNumber value={count} />)
+              </span>
             </h2>
           </div>
           <button
@@ -383,7 +412,7 @@ export function Catalog({ storeId }: { storeId: string }) {
                   <ProductImage product={item.product} />
                   <div>
                     <h3>{item.product.name.toUpperCase()}</h3>
-                    {item.product.brand && (
+                    {item.product.brand && !item.product.brand_logo_url && (
                       <p className="product-brand">{item.product.brand}</p>
                     )}
                     <p>{formatPEN(item.product.sale_price_cents)} / unidad</p>
@@ -395,7 +424,7 @@ export function Catalog({ storeId }: { storeId: string }) {
                       >
                         <Minus size={15} />
                       </button>
-                      <span>{item.quantity}</span>
+                      <AnimatedNumber value={item.quantity} />
                       <button
                         aria-label={`Agregar una unidad de ${item.product.name}`}
                         disabled={
@@ -426,7 +455,9 @@ export function Catalog({ storeId }: { storeId: string }) {
                 <>
                   <div className="summary-total">
                     <span>Total</span>
-                    <strong>{formatPEN(sum)}</strong>
+                    <strong>
+                      <AnimatedNumber value={sum} money />
+                    </strong>
                   </div>
                   <p className="small">
                     La disponibilidad se verifica al crear el pedido. El stock
@@ -458,19 +489,21 @@ function ProductCard({
 }: {
   product: Product;
   disabled: boolean;
-  add: (product: Product, quantity: number) => void;
+  add: (product: Product, quantity: number) => boolean;
 }) {
+  const [added, setAdded] = useState(false);
+  useEffect(() => {
+    if (!added) return;
+    const timer = setTimeout(() => setAdded(false), 1200);
+    return () => clearTimeout(timer);
+  }, [added]);
   const [quantity, setQuantity] = useState(1);
   const available = product.in_stock && product.available_stock > 0;
   return (
     <article className="product-card">
       <ProductImage product={product} />
       <div className="product-details">
-        <span className="product-category">
-          {product.category_name || "Selección de tienda"}
-        </span>
         <h3>{product.name.toUpperCase()}</h3>
-        {product.brand && <p className="product-brand">{product.brand}</p>}
         <p className="sku">SKU {product.sku}</p>
         <strong className="price">{formatPEN(product.sale_price_cents)}</strong>
         <span className={`stock ${!available ? "sold-out" : ""}`}>
@@ -499,11 +532,17 @@ function ProductCard({
           <button
             className="button"
             disabled={disabled || !available}
-            onClick={() => add(product, quantity)}
+            aria-label={available ? "Agregar" : "Agotado"}
+            onClick={() => setAdded(add(product, quantity))}
           >
             {available ? (
               <>
-                <Plus size={16} /> Agregar
+                {added ? (
+                  <Check className="done" size={16} />
+                ) : (
+                  <Plus size={16} />
+                )}{" "}
+                {added ? "Agregado" : "Agregar"}
               </>
             ) : (
               "Agotado"

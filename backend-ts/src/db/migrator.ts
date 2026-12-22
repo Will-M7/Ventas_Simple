@@ -13,6 +13,9 @@ const files = [
   '0005_unified_admin_google_screens.sql',
   '0006_expenses_brand_and_unified_catalog.sql',
   '0007_product_code_customer_sale_and_expense_cart.sql',
+  '0008_google_and_branch_access.sql',
+  '0009_relative_product_images.sql',
+  '0010_brands_and_product_aliases.sql',
 ];
 export async function migrate(pool: pg.Pool): Promise<void> {
   await transaction(pool, async (tx) => {
@@ -43,12 +46,7 @@ export async function migrate(pool: pg.Pool): Promise<void> {
     if (versions.some((v) => v.version < 1 || v.version > files.length))
       throw new Error('Versión de migración desconocida');
     for (const [index, file] of files.entries()) {
-      const bytes = await readFile(
-        new URL(`../../migrations/${file}`, import.meta.url).pathname.replace(
-          '/dist/migrations/',
-          '/migrations/',
-        ),
-      );
+      const bytes = await readFile(new URL(`../../migrations/${file}`, import.meta.url));
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       const sha384 = createHash('sha384').update(bytes).digest();
       const version = index + 1;

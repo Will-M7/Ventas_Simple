@@ -11,7 +11,43 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal data class ExpenseLineInput(val product: String = "", val quantity: String = "1", val cost: String = "", val name: String = "") {
+internal data class ExpenseLineInput(
+    val product: String = "",
+    val quantity: String = "1",
+    val cost: String = "",
+    val name: String = "",
+    val sale: String = "",
+    val barcode: String = "",
+    val categoryId: String = "",
+    val photo: String? = null,
+    val master: Product? = null,
+    val brandId: String = "",
+    val aliases: List<String> = emptyList(),
+) {
+    val creating get() = product.startsWith("new:")
+
+    fun item(): JsonObject = JsonObject().apply {
+        if (creating) {
+            require(name.isNotBlank() && name.trim().length <= 200) { "Ingresa el nombre del producto" }
+            require(barcode.length in 3..64)
+            add("product", JsonObject().apply {
+                addProperty("barcode", barcode)
+                addProperty("name", name.trim())
+                if (categoryId.isNotBlank()) addProperty("category_id", categoryId)
+                if (brandId.isNotBlank()) addProperty("brand_id", brandId)
+                add("search_aliases", com.google.gson.Gson().toJsonTree(normalizedAliases(aliases, name)))
+                photo?.let { addProperty("image_base64", it) }
+            })
+        } else addProperty("product_id", java.util.UUID.fromString(product).toString())
+        if (creating || master != null || sale.isNotBlank()) {
+            val price = requireNotNull(parseAmountToCents(sale)) { "Revisa el precio de venta" }
+            require(price >= 0)
+            if (price != master?.sale_price_cents) addProperty("sale_price_cents", price)
+        }
+        addProperty("quantity", quantity.toInt())
+        addProperty("unit_cost_cents", requireNotNull(parseAmountToCents(cost)))
+    }
+
     fun subtotal(): Long {
         val units = requireNotNull(quantity.toIntOrNull()) { "Revisa la cantidad" }
         val unitCost = requireNotNull(parseAmountToCents(cost)) { "Revisa el costo unitario" }
@@ -24,12 +60,25 @@ internal fun addExpenseProduct(cart: List<ExpenseLineInput>, product: Product): 
     val existing = cart.indexOfFirst { it.product == product.id }
     if (existing < 0) {
         require(cart.size < 1000) { "El carrito admite hasta 1000 productos" }
-        return cart + ExpenseLineInput(product.id, cost = product.average_cost_cents?.let(::formatCents).orEmpty(), name = product.name)
+        return cart + ExpenseLineInput(product.id, cost = product.average_cost_cents?.let(::formatCents).orEmpty(), name = product.name,
+            sale = product.sale_price_cents?.let(::formatCents).orEmpty(), barcode = product.barcode.orEmpty(),
+            categoryId = product.category_id.orEmpty(), master = product)
     }
     return cart.mapIndexed { index, line ->
         if (index == existing) line.copy(quantity = Math.addExact(line.quantity.toIntOrNull() ?: 0, 1).toString())
         else line
     }
+}
+
+internal fun addPurchaseScan(cart: List<ExpenseLineInput>, lookup: ProductLookup): List<ExpenseLineInput> {
+    val product = lookup.master?.let { com.google.gson.Gson().fromJson(it, Product::class.java) }
+    if (product != null) return addExpenseProduct(cart, product)
+    val key = "new:${lookup.barcode}"
+    if (cart.any { it.product == key }) return cart.map {
+        if (it.product == key) it.copy(quantity = Math.addExact(it.quantity.toIntOrNull() ?: 0, 1).toString()) else it
+    }
+    require(cart.size < 1000) { "El carrito admite hasta 1000 productos" }
+    return cart + ExpenseLineInput(product = key, barcode = lookup.barcode)
 }
 
 private val operatingCategories = listOf(
@@ -43,16 +92,14 @@ internal fun expensePayload(type: String, category: String, description: String,
         if (type == "COMPRA_MERCADERIA") {
             require(lines.isNotEmpty()) { "Agrega un producto" }
             var total = 0L
-            val items = lines.map { line ->
-                val product = java.util.UUID.fromString(line.product).toString()
-                val quantity = requireNotNull(line.quantity.toIntOrNull()) { "Revisa la cantidad" }; require(quantity > 0) { "La cantidad debe ser mayor que cero" }
-                val cost = requireNotNull(parseAmountToCents(line.cost)) { "Revisa el costo unitario" }; require(cost >= 0) { "El costo no puede ser negativo" }
-                total = Math.addExact(total, Math.multiplyExact(quantity.toLong(), cost))
-                mapOf("product_id" to product, "quantity" to quantity, "unit_cost_cents" to cost)
+            val items = com.google.gson.JsonArray()
+            for (line in lines) {
+                total = Math.addExact(total, line.subtotal())
+                items.add(line.item())
             }
             require(total > 0) { "El total de la compra debe ser mayor que cero" }
             addProperty("description", description.ifBlank { "Compra de mercadería" }); addProperty("category", "MERCADERIA")
-            addProperty("total_cents", total); add("items", com.google.gson.Gson().toJsonTree(items))
+            addProperty("total_cents", total); add("items", items)
         } else {
             require(type == "GASTO_OPERATIVO")
             require(operatingCategories.any { it.first == category })
@@ -76,7 +123,12 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
     var amount by remember { mutableStateOf(initial.long("total_cents")?.let(::formatCents).orEmpty()) }
     var source by remember { mutableStateOf(initial.string("payment_source").ifBlank { "CAJA_CHICA" }) }
     var lines by remember { mutableStateOf(initial.objectRows("items").map {
-        ExpenseLineInput(it.string("product_id"), it.long("quantity").toString(), formatCents(it.long("unit_cost_cents") ?: 0))
+        val fresh = it.get("product")?.takeIf { element -> element.isJsonObject }?.asJsonObject
+        val code = fresh?.string("barcode").orEmpty()
+        ExpenseLineInput(it.string("product_id").ifBlank { "new:$code" }, it.long("quantity").toString(),
+            formatCents(it.long("unit_cost_cents") ?: 0), fresh?.string("name").orEmpty(),
+            it.long("sale_price_cents")?.let(::formatCents).orEmpty(), code, fresh?.string("category_id").orEmpty(),
+            fresh?.string("image_base64")?.takeIf(String::isNotBlank), brandId = fresh?.string("brand_id").orEmpty(), aliases = fresh?.stringRows("search_aliases").orEmpty())
     }) }
     var scanning by remember { mutableStateOf(false) }
     var file by remember { mutableStateOf<Attachment?>(pending?.optionalAttachment()) }
@@ -92,9 +144,20 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
     var error by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val permissions = api.session.value!!.checker
+    val permissions = api.session.value?.checker ?: return
+    var categories by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var brands by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    LaunchedEffect(permissions.can("productos.ver")) {
+        if (permissions.can("productos.ver")) try {
+            categories = api.request("categories").asJsonObject.objectRows("items")
+            brands = api.request("brands").asJsonObject.objectRows("items")
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = "No se pudieron cargar las categorías." }
+    }
     val editable = !busy && pending == null
-    val payload = runCatching { expensePayload(type, category, description, amount, source, lines) }
+    val payload = remember(type, category, description, amount, source, lines) {
+        runCatching { expensePayload(type, category, description, amount, source, lines) }
+    }
     fun selectFile(bytes: ByteArray, mime: String) { runCatching { Attachment(bytes, mime).validated(true) }.onSuccess { file = it; error = "" }.onFailure { error = it.message.orEmpty() } }
     LaunchedEffect(refresh, offset, range) {
         if (!permissions.can("gastos.ver")) return@LaunchedEffect
@@ -106,25 +169,33 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
         catch (e: Exception) { error = administrationError(e, "No se pudo cargar el historial de gastos.") }
         finally { loading = false }
     }
+    var generated by remember { mutableStateOf<ProductLookup?>(null) }
+    generated?.let { lookup ->
+        ProductDialog(api, platform, null, lookup, null, { generated = null }, purchaseLine = { line ->
+            require(lines.size < 1000 && lines.none { it.barcode == line.barcode }) { "Revisa el carrito o regenera el código." }
+            line.item()
+            lines = lines + line
+        }) {}
+    }
     if (scanning) {
         ContinuousProductScan(platform, onStop = { scanning = false }) { code ->
-            val product = api.lookupProductCode(code, forSale = false)
-            lines = addExpenseProduct(lines, product)
-            "Agregado: ${product.name}"
+            // A USB reader may send a branch SKU or internal code instead of a barcode.
+            val match = if (code.trim().length >= 3) api.lookupBarcode(code) else null
+            val local = if (match?.master == null && permissions.can("productos.ver"))
+                api.findProductCode(code, forSale = false) else null
+            lines = if (local != null) addExpenseProduct(lines, local)
+                else addPurchaseScan(lines, requireNotNull(match) { "Ingresa un código de al menos 3 caracteres." })
+            val name = local?.name ?: match?.master?.string("name")
+            if (name != null) "Agregado: $name" else "Nuevo código $code. Completa los datos en el carrito."
         }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (permissions.can("gastos.registrar")) {
             item("tabs") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("COMPRA_MERCADERIA" to "Gastos en productos", "GASTO_OPERATIVO" to "Gastos operativos").forEach { (mode, label) ->
-                        FilterChip(selected = type == mode, enabled = editable, modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (type != mode) { description = ""; file = null; error = ""; notice = "" }
-                                type = mode
-                            }, label = { Text(label) })
-                    }
+                StoreTabs(listOf("COMPRA_MERCADERIA" to "Gastos en productos", "GASTO_OPERATIVO" to "Gastos operativos"), type, editable) { mode ->
+                    if (type != mode) { description = ""; file = null; error = ""; notice = "" }
+                    type = mode
                 }
             }
             item("origin") {
@@ -132,26 +203,59 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
                 if (pending != null) InlineMessage("Se reintentará la misma operación pendiente.")
             }
             if (type == "COMPRA_MERCADERIA") {
-                if (editable && permissions.can("productos.ver")) item("search") {
-                    Button(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth()) { Text("Escanear productos") }
-                    ProductSearch(api, enabled = true, include = { it.is_active }, onPick = { product ->
+                if (editable) item("search") {
+                    OutlinedButton(onClick = { scope.launch {
+                        busy = true
+                        try {
+                            val code = api.nextBarcode(purchase = true)
+                            generated = ProductLookup(code, null, false, generated = true)
+                            error = ""
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message ?: "No se pudo generar el código." }
+                        finally { busy = false }
+                    } }, modifier = Modifier.fillMaxWidth()) { Text("Código y producto") }
+                    OutlinedButton(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth()) { Text("Escanear productos") }
+                    if (permissions.can("productos.ver")) ProductSearch(api, enabled = true, include = { it.is_active }, onPick = { product ->
                         runCatching { addExpenseProduct(lines, product) }.onSuccess { lines = it; error = "" }
                             .onFailure { error = it.message ?: "No se pudo agregar el producto." }
                     })
                 }
                 itemsIndexed(lines, key = { index, line -> administrationItemKey("received", line.product, index) }) { index, line ->
-                    Panel {
-                        Text(line.name.ifBlank { "Producto del ingreso" }, style = MaterialTheme.typography.titleMedium)
+                    Panel(Modifier.enter(index)) {
+                        fun edit(next: ExpenseLineInput) {
+                            lines = lines.map { if (it.product == line.product) next else it }
+                        }
+                        if (line.barcode.isNotEmpty()) Text(line.barcode)
+                        if (line.creating) {
+                            OutlinedTextField(line.name, { edit(line.copy(name = it.uppercase())) }, enabled = editable,
+                                label = { Text("Nombre del producto") }, modifier = Modifier.fillMaxWidth())
+                            AliasFields(line.aliases, editable) { edit(line.copy(aliases = it)) }
+                            GroupChoice(api, platform, "Categoría", line.categoryId, categories, editable) { edit(line.copy(categoryId = it)) }
+                            GroupChoice(api, platform, "Marca", line.brandId, brands, editable) { edit(line.copy(brandId = it)) }
+                            if (editable) platform.productPhotoPicker?.invoke { bytes, _ ->
+                                edit(line.copy(photo = java.util.Base64.getEncoder().encodeToString(bytes)))
+                            }
+                            if (line.photo != null) {
+                                Text("Foto adjunta")
+                                if (editable) TextButton(onClick = { edit(line.copy(photo = null)) }) { Text("Quitar foto") }
+                            }
+                        } else {
+                            Text(line.name.ifBlank { "Producto del ingreso" }, style = MaterialTheme.typography.titleMedium)
+                            line.master?.takeIf { !it.image_path.isNullOrBlank() }?.let { platform.image(it) }
+                            categories.firstOrNull { it.string("id") == line.categoryId }?.let { Text("Categoría: ${it.string("name")}") }
+                        }
+                        OutlinedTextField(line.sale, { edit(line.copy(sale = it)) }, enabled = editable,
+                            label = { Text("Precio de venta (S/)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(line.quantity, { value -> lines = lines.mapIndexed { i, other -> if (i == index) other.copy(quantity = value) else other } },
                             label = { Text("Cantidad recibida") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(line.cost, { value -> lines = lines.mapIndexed { i, other -> if (i == index) other.copy(cost = value) else other } },
                             label = { Text("Precio de ingreso (S/)") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
-                        runCatching { line.subtotal() }.getOrNull()?.let { Text("Subtotal: S/ ${formatCents(it)}") }
+                        runCatching { line.subtotal() }.getOrNull()?.let { StoreNumber(it, "Subtotal: ") }
                         TextButton(enabled = editable, onClick = { lines = lines.filterNot { it.product == line.product } }) { Text("Quitar producto") }
                     }
                 }
                 item("purchase-total") {
-                    payload.getOrNull()?.long("total_cents")?.let { StateLabel("Total de compra: S/ ${formatCents(it)}") }
+                    payload.getOrNull()?.long("total_cents")?.let { StoreNumber(it, "Total de compra: ", style = MaterialTheme.typography.titleLarge) }
                 }
             } else item("operating") {
                 LabeledChoice("Categoría", category, operatingCategories, editable) { category = it }
@@ -171,7 +275,7 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
                         if (editable) TextButton(onClick = { file = null }) { Text("Quitar comprobante") }
                     }
                     if (recovery.isFailure) InlineMessage("No se pudo recuperar el gasto pendiente.", true)
-                    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && recovery.isSuccess && (pending != null || payload.isSuccess), onClick = {
+                    StoreButton(busy = busy, modifier = Modifier.fillMaxWidth(), enabled = !busy && recovery.isSuccess && (pending != null || payload.isSuccess), onClick = {
                         scope.launch {
                             val retrying = pending != null
                             busy = true; error = ""; notice = ""
@@ -185,7 +289,7 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
                                 error = e.message ?: "No se pudo registrar el gasto. Inténtalo nuevamente."
-                                if (!retrying && e is ApiError && e.status in listOf(400, 403, 422))
+                                if (!retrying && e is ApiError && e.status in listOf(400, 403, 409, 413, 422))
                                     runCatching { store.clear(draftScope) }.onSuccess { pending = null }
                             } finally { busy = false }
                         }
@@ -198,16 +302,16 @@ internal fun ExpensesScreen(api: ErpClient, platform: PlatformUi) {
         }
         item {
             if (error.isNotBlank()) InlineMessage(error, true)
-            if (notice.isNotBlank()) InlineMessage(notice)
+            if (notice.isNotBlank()) StateLabel(notice, success = true)
             HorizontalDivider(); Text("Historial de gastos", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(from, { from = it }, label = { Text("Desde · año-mes-día") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(to, { to = it }, label = { Text("Hasta · año-mes-día") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             TextButton(enabled = !loading, onClick = { range = mapOf("from" to from, "to" to to); offset = 0; refresh++ }) { Text("Consultar gastos") }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading) LoadingRows(compact = rows.isNotEmpty())
         }
         if (!loading && rows.isEmpty()) item { Text("No hay gastos en este período.") }
-        itemsIndexed(rows, key = { index, row -> administrationItemKey("expenses", row.string("id"), index) }) { _, row ->
-            Panel {
+        itemsIndexed(rows, key = { index, row -> administrationItemKey("expenses", row.string("id"), index) }) { index, row ->
+            Panel(Modifier.enter(index)) {
                 Text(if (row.string("expense_type") == "COMPRA_MERCADERIA") "Compra de mercadería" else "Gasto operativo · ${displayValue(row.string("category"))}")
                 Text(row.string("description")); Text("S/ ${formatCents(row.long("total_cents") ?: 0)}", style = MaterialTheme.typography.titleMedium)
                 Text(localBusinessTime(row.string("created_at")), style = MaterialTheme.typography.bodySmall)

@@ -118,8 +118,24 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
         }
     }
 
+    private fun clearPos(session: Session?) {
+        val storeId = session?.activeStoreId ?: return
+        local.write(DraftScope(session.origin, session.login.user.id, storeId).key(), null)
+    }
+
+    private fun updateSession(next: Session, newLogin: Boolean = false) {
+        val old = state.value
+        if (newLogin || old?.activeStoreId != next.activeStoreId || old?.login?.user?.id != next.login.user.id) {
+            clearPos(old)
+            clearPos(next)
+        }
+        local.write("session_v2", gson.toJson(next))
+        state.value = next
+    }
+
     @Synchronized
     fun logout() {
+        clearPos(state.value)
         elevation.clear()
         onCredentialsCleared()
         local.write("session_v2", null)
@@ -145,8 +161,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
         val old = requireNotNull(state.value)
         require(id == null || old.login.accessible_stores.any { it.id == id })
         val next = old.copy(activeStoreId = id)
-        local.write("session_v2", gson.toJson(next))
-        state.value = next
+        updateSession(next)
     }
 
     @Synchronized
@@ -163,8 +178,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
                     ),
                 activeStoreId = store.id,
             )
-        local.write("session_v2", gson.toJson(next))
-        state.value = next
+        updateSession(next)
     }
 
     @Synchronized
@@ -176,9 +190,8 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
             login.accessible_stores.singleOrNull()?.id?.takeIf { login.user.system_role == "NONE" }
         val next = Session(host, login, active, System.currentTimeMillis() / 1000 + login.expires_in)
         elevation.clear()
-        local.write("session_v2", gson.toJson(next))
+        updateSession(next, newLogin = true)
         generation++
-        state.value = next
         startupLock.value = false
     }
 
@@ -266,8 +279,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
             val stores = data.getAsJsonArray("accessible_stores").map { gson.fromJson(it, AccessibleStore::class.java) }
             val next = previous.copy(login = previous.login.copy(user = user, accessible_stores = stores),
                 activeStoreId = if (user.system_role == "NONE") stores.singleOrNull()?.id else previous.activeStoreId?.takeIf { id -> stores.any { it.id == id } })
-            local.write("session_v2", gson.toJson(next))
-            state.value = next
+            updateSession(next)
         }
     }
 
@@ -320,7 +332,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
         val before = snapshot()
         val result = request("auth/verify-elevation", "POST", gson.toJsonTree(mapOf("password" to password)), before).asJsonObject
         check(current(before)) { "La sesión cambió" }
-        elevation.accept(result.string("elevation_token"), java.time.Instant.parse(result.string("elevated_until")).epochSecond)
+        elevation.accept(result.string("elevation_token"), requireNotNull(DateTimeParser.parse(result.string("elevated_until"))) { "Fecha de autorización inválida" }.toEpochSecond())
     }
 
     suspend fun refreshSystemStores() {
@@ -342,8 +354,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
                     login = s.login.copy(accessible_stores = stores),
                     activeStoreId = s.activeStoreId?.takeIf { id -> stores.any { it.id == id } },
                 )
-            local.write("session_v2", gson.toJson(next))
-            state.value = next
+            updateSession(next)
         }
     }
 
@@ -364,7 +375,27 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
     suspend fun imageBytes(id: String): ByteArray =
         execute("products/$id/image", "GET", null, snapshot())
 
-    suspend fun uploadImage(id: String, bytes: ByteArray, mime: String): JsonElement {
+    suspend fun logoBytes(path: String): ByteArray = withContext(Dispatchers.IO) {
+        require(Regex("/uploads/products/[a-fA-F0-9-]{36}[.]png").matches(path))
+        val url = ServerAddress.normalize(host) + path.removePrefix("/")
+        HttpPool.client.newCall(Request.Builder().url(url).build()).execute().use {
+            check(it.isSuccessful)
+            requireNotNull(it.body).bytes()
+        }
+    }
+
+    suspend fun downloadInventory(format: String, query: String, status: String = "ALL"): ByteArray {
+        require(format == "xlsx" || format == "pdf")
+        val auth = snapshot()
+        val branch = requireNotNull(auth.storeId)
+        val params = queryString(mapOf("format" to format, "q" to query, "status" to status))
+        val data = execute("branches/$branch/products/export$params", "GET", null, auth)
+        val signature = if (format == "xlsx") "PK" else "%PDF-"
+        require(data.take(signature.length).toByteArray().decodeToString() == signature) { "Archivo de inventario inválido." }
+        return data
+    }
+
+    suspend fun uploadImage(id: String, bytes: ByteArray, mime: String, brand: Boolean = false): JsonElement {
         require(
             bytes.size <= 5 * 1024 * 1024 && mime in listOf("image/jpeg", "image/png", "image/webp")
         ) {
@@ -375,7 +406,7 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
             .build()
         return JsonParser.parseString(
             execute(
-                    "products/$id/image",
+                    if (brand) "brands/$id/logo" else "products/$id/image",
                     "POST",
                     form,
                     snapshot(),
@@ -491,13 +522,19 @@ open class ErpClient(val local: LocalStore, private val uploadTimeoutSeconds: Lo
 
     }
 
-    suspend fun products(query: String, offset: Int): Pair<List<Product>, Long> {
-        val path =
-            storePath("products") +
-                queryString(mapOf("q" to query, "limit" to "30", "offset" to offset.toString()))
-        val result = request(path).asJsonObject
-        return result.getAsJsonArray("items").map { gson.fromJson(it, Product::class.java) } to
-            result["total"].asLong
+    suspend fun products(query: String, offset: Int, forSale: Boolean = false, exactCode: String? = null): Pair<List<Product>, Long> {
+        val origin = snapshot()
+        val branch = requireNotNull(origin.storeId)
+        val filters = mutableMapOf("q" to query, "limit" to "30", "offset" to offset.toString())
+        if (exactCode != null) filters["exact_code"] = exactCode
+        if (forSale) filters["for_sale"] = "true"
+        val result = request("stores/$branch/products" + queryString(filters), auth = origin).asJsonObject
+        val products = result.getAsJsonArray("items").map {
+            val storeId = it.asJsonObject.string("store_id")
+            check(storeId.isEmpty() || storeId == branch) { "El catálogo recibido pertenece a otra sucursal." }
+            gson.fromJson(it, Product::class.java)
+        }
+        return products to result["total"].asLong
     }
 
     /** Persist the complete immutable request before attempting the network. */

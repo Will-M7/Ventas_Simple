@@ -8,8 +8,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.gson.*
 import kotlinx.coroutines.CancellationException
@@ -20,6 +23,11 @@ class PlatformUi(
     val imagePicker: @Composable ((ByteArray, String) -> Unit) -> Unit,
     val scanner: @Composable ((String) -> Unit, (Boolean) -> Unit) -> Unit,
     val isDesktop: Boolean = false,
+    val reduceMotion: Boolean = false,
+    val decodeLogo: (ByteArray) -> androidx.compose.ui.graphics.ImageBitmap? = { null },
+    val saveInventory: suspend (ByteArray, String, String) -> SavedInventory? = { _, _, _ -> null },
+    val scannerDevices: () -> List<String> = { emptyList() },
+    val cameraSupported: Boolean = !isDesktop,
     val biometrics: BiometricCredentials? = null,
     val receiptOutput: ReceiptOutput? = null,
     val scanFeedback: (Boolean) -> Unit = {},
@@ -28,6 +36,8 @@ class PlatformUi(
     val receiptPicker: (@Composable ((ByteArray, String) -> Unit) -> Unit)? = null,
     val openDocument: suspend (ByteArray, String, String) -> Unit = { _, _, _ -> error("No se pudo abrir el comprobante en este equipo") },
     val continuousCamera: @Composable (String, Boolean, (String) -> Unit, () -> Unit) -> Unit = { _, _, _, _ -> },
+    val productScanner: (@Composable ((String) -> Unit, () -> Unit, (() -> Unit)?) -> Unit)? = null,
+    val downloadLabel: (suspend (ByteArray, String) -> Unit)? = null,
     val hasPhysicalScanner: () -> Boolean = { true },
     val productPhotoPicker: (@Composable ((ByteArray, String) -> Unit) -> Unit)? = null,
     val shareLabel: (suspend (ByteArray, String, String) -> Unit)? = null,
@@ -45,28 +55,8 @@ fun ErpApp(api: ErpClient, platform: PlatformUi) {
         kotlinx.coroutines.delay(((current.expiresAtEpochSeconds - System.currentTimeMillis() / 1000).coerceAtLeast(0)) * 1000)
         api.clearIfCurrent(snapshot)
     }
-    val colors =
-        if (isSystemInDarkTheme())
-            darkColorScheme(
-                primary = Color(0xFFDDE2E7),
-                onPrimary = Color(0xFF20262C),
-                secondary = Color(0xFFBAC4CE),
-                surface = Color(0xFF15181C),
-                background = Color(0xFF111418),
-                surfaceContainer = Color(0xFF20252A),
-            )
-        else
-            lightColorScheme(
-                primary = Color(0xFF28343F),
-                onPrimary = Color.White,
-                secondary = Color(0xFF56616C),
-                surface = Color.White,
-                background = Color(0xFFF3F5F7),
-                surfaceContainer = Color(0xFFECEFF2),
-                outlineVariant = Color(0xFFD6DCE2),
-            )
-    MaterialTheme(colorScheme = colors) {
-        Surface(Modifier.fillMaxSize()) {
+    MayisTheme(platform) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val current = session
             if (current == null) LoginScreen(api, platform)
             else if (locked && current.login.user.system_role == "SUPER_ADMIN") QuickUnlockScreen(api, current, platform)
@@ -108,23 +98,37 @@ private fun Workspace(api: ErpClient, session: Session, platform: PlatformUi) {
         } catch (e: Exception) { navigationError = administrationError(e, "No se pudo abrir la pantalla. Inténtalo de nuevo.") }
     }
     Scaffold(bottomBar = {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            tabs.forEach { tab ->
-                NavigationBarItem(
-                    selected = selected == tab.id || (tab.id == "more" && selected in tab.modules),
-                    onClick = { navigate(tab.id) },
-                    icon = { WorkspaceIcon(tab.id) },
-                    label = { Text(tab.title, maxLines = 2, style = MaterialTheme.typography.labelSmall) },
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val active = tabs.indexOfFirst { selected == it.id || (it.id == "more" && selected in it.modules) }
+            val width = with(LocalDensity.current) { maxWidth.toPx() / tabs.size.coerceAtLeast(1) }
+            val colors = MaterialTheme.colorScheme
+            NavigationBar(containerColor = colors.surface) {
+                tabs.forEachIndexed { index, tab ->
+                    NavigationBarItem(
+                        selected = active == index,
+                        onClick = { navigate(tab.id) },
+                        icon = { WorkspaceIcon(tab.id) },
+                        label = {
+                            Text(tab.title, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall)
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = colors.onPrimaryContainer, selectedTextColor = colors.onPrimaryContainer,
+                            indicatorColor = colors.primaryContainer,
+                        ),
+                    )
+                }
             }
+            HorizontalDivider(Modifier.align(Alignment.TopCenter))
+            if (active >= 0) SelectionLine(SelectionBounds((active + .2f) * width, width * .6f))
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(workspaceTitle(session), style = MaterialTheme.typography.titleLarge)
+            BrandHeading(workspaceTitle(session), compact = true)
             if (navigationError.isNotBlank()) InlineMessage(navigationError, true)
             if (screen != null && tabs.none { it.id == screen.id })
                 TextButton(onClick = { selected = "more" }) { Text("Volver a Más") }
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).enter(screen = true, key = selected)) {
                 key(selected) {
                     when {
                         selected == "more" -> MoreScreens(screens.filter { it.id in tabs.firstOrNull { tab -> tab.id == "more" }?.modules.orEmpty() }) { navigate(it) }
@@ -151,10 +155,10 @@ private fun MoreScreens(screens: List<WorkspaceTab>, open: (String) -> Unit) {
         val columns = if (maxWidth >= 700.dp) 3 else 2
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Text("Más pantallas", style = MaterialTheme.typography.headlineSmall) }
-            screens.chunked(columns).forEach { group -> item {
+            screens.chunked(columns).forEachIndexed { index, group -> item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     group.forEach { screen ->
-                        OutlinedCard(onClick = { open(screen.id) }, modifier = Modifier.weight(1f).heightIn(min = 112.dp)) {
+                        OutlinedCard(onClick = { open(screen.id) }, modifier = Modifier.weight(1f).heightIn(min = 112.dp).enter(index)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 WorkspaceIcon(screen.id)
                                 Text(screen.title, style = MaterialTheme.typography.titleSmall)
@@ -175,7 +179,7 @@ internal fun PasswordDialog(api: ErpClient, close: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    StoreDialog(
         onDismissRequest = { if (!busy) close() },
         title = { Text("Cambiar contraseña") },
         text = {
@@ -198,7 +202,7 @@ internal fun PasswordDialog(api: ErpClient, close: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(
+            StoreButton(
                 enabled = !busy && validPassword(next),
                 onClick = {
                     scope.launch {
@@ -253,13 +257,6 @@ internal val roleFields =
         money("default_pay_amount_cents", "Sueldo base").copy(default = "0.00"),
         choice("pay_frequency", "Frecuencia", frequencies),
     )
-internal val assignmentFields =
-    listOf(
-        uuid("role_id", "Rol"),
-        money("custom_pay_amount_cents", "Sueldo personalizado", true).copy(nullable = true),
-        choice("pay_frequency", "Frecuencia personalizada", frequencies, true)
-            .copy(nullable = true),
-    )
 
 internal fun pageActions(api: ErpClient, id: String): List<ActionSpec> {
     val session = api.session.value ?: return emptyList()
@@ -268,18 +265,6 @@ internal fun pageActions(api: ErpClient, id: String): List<ActionSpec> {
     return buildList {
         when (id) {
             "globalRoles" -> add(ActionSpec("Crear rol global", "global-roles", fields = listOf(text("name", "Nombre del rol")), kind = "global_role"))
-            "products" -> {
-                if (p.can("productos.crear")) {
-                    add(ActionSpec("Crear producto", "products", fields = productFields))
-                    add(
-                        ActionSpec(
-                            "Crear categoría",
-                            "categories",
-                            fields = listOf(text("name", "Nombre")),
-                        )
-                    )
-                }
-            }
             "cash" ->
                 if (p.can("caja.abrir_cerrar"))
                     add(
@@ -356,23 +341,6 @@ internal fun pageActions(api: ErpClient, id: String): List<ActionSpec> {
                                 else emptyList(),
                     )
                 )
-            "staff" ->
-                if (p.can("tienda.gestionar_usuarios")) {
-                    add(ActionSpec("Crear usuario en esta sucursal", "users", fields = userFields + uuid("role_id", "Rol de esta sucursal")))
-                    add(
-                        ActionSpec(
-                            "Asignar colaborador",
-                            api.storePath("assignments"),
-                            fields =
-                                listOf(uuid("user_id", "Usuario")) +
-                                    assignmentFields.filter {
-                                        !p.isSuperAdmin() ||
-                                            (!it.key.endsWith("_cents") &&
-                                                it.key != "pay_frequency")
-                                    },
-                        )
-                    )
-                }
             "staffPayments" ->
                 if (p.can("personal.registrar_pago"))
                     add(
@@ -617,7 +585,15 @@ internal fun recordActions(api: ErpClient, page: String, row: JsonObject): List<
             }
             "users" -> {
                 add(ActionSpec("Editar usuario", "users/$id", "PATCH", listOf(text("full_name", "Nombre completo"), text("username", "Usuario")), row))
-                if (!row.adminFlag("is_root_admin")) {
+                if (!row.adminFlag("is_root_admin") && id != session.login.user.id) {
+                    if (row.adminFlag("is_active")) add(ActionSpec("Eliminar usuario", "users/$id", "DELETE",
+                        warning = "Se desactivará la cuenta y se quitará su asignación actual. Se conservará el historial contable."))
+                    if (row.string("system_role") == "NONE") activeUserAssignment(row)?.let { assignment ->
+                        val storeId = assignment.string("store_id")
+                        val assignmentId = assignment.string("assignment_id")
+                        add(ActionSpec("Quitar de sucursal", "stores/$storeId/assignments/$assignmentId", "DELETE",
+                            warning = "Se quitará el acceso a ${assignment.string("store_name")}. La cuenta seguirá activa."))
+                    }
                     add(ActionSpec(if (row.adminFlag("is_active")) "Deshabilitar cuenta" else "Habilitar cuenta", "users/$id/status", "PATCH",
                         listOf(bool("is_active", "Cuenta habilitada")), row.deepCopy().apply { addProperty("is_active", !row.adminFlag("is_active")) }, warning = "Cambiar el acceso de esta cuenta cerrará sus sesiones actuales."))
                     if (p.hasGlobalScreen("usuarios") && row.adminText("system_role") == "SUPER_ADMIN")
@@ -627,20 +603,18 @@ internal fun recordActions(api: ErpClient, page: String, row: JsonObject): List<
                 if (p.hasGlobalScreen("usuarios") && row.adminFlag("has_google_linked"))
                     add(ActionSpec("Desvincular Google", "users/$id/google-link", "DELETE", warning = "Este usuario dejará de ingresar con Google y se cerrarán sus sesiones actuales."))
             }
-            "staff" ->
-                if (p.can("tienda.gestionar_usuarios"))
-                    add(
-                        ActionSpec(
-                            "Editar asignación",
-                            api.storePath("assignments/$id"),
-                            "PATCH",
-                            assignmentFields.filter {
-                                !p.isSuperAdmin() ||
-                                    (!it.key.endsWith("_cents") && it.key != "pay_frequency")
-                            } + bool("is_active", "Activa"),
-                            row,
-                        )
-                    )
+            "staff" -> if (p.can("tienda.gestionar_usuarios") && row.adminFlag("is_active") &&
+                row.string("user_id") != session.login.user.id) {
+                if (!p.isSuperAdmin()) {
+                    add(ActionSpec("Editar remuneración", api.storePath("assignments/$id"), "PATCH",
+                        listOf(
+                            money("custom_pay_amount_cents", "Sueldo personalizado", true).copy(nullable = true),
+                            choice("pay_frequency", "Frecuencia personalizada", frequencies, true).copy(nullable = true),
+                        ), row))
+                }
+                add(ActionSpec("Quitar de esta sucursal", api.storePath("assignments/$id"), "DELETE",
+                    warning = "Se quitará el acceso a esta sucursal. La cuenta seguirá activa."))
+            }
         }
     }
 }
@@ -664,6 +638,9 @@ internal fun ResourceScreen(
     var roleUsers by remember { mutableStateOf<Map<String, Long>?>(null) }
     var countError by remember { mutableStateOf("") }
     val contextStore = api.session.value?.store
+    var creatingUser by remember(page.path) { mutableStateOf(false) }
+    if (creatingUser && contextStore != null)
+        NewStoreUserDialog(api, emptyList(), { creatingUser = false }, fixedStore = contextStore) { refresh++; onChanged() }
     LaunchedEffect(page.path, refresh) {
         if (page.id != "roles") return@LaunchedEffect
         roleUsers = null
@@ -715,9 +692,11 @@ internal fun ResourceScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (page.id == "staff" && contextStore != null && api.session.value?.checker?.hasGlobalScreen("usuarios") == true)
+                        StoreButton(onClick = { creatingUser = true }) { Text("Crear usuario") }
                     pageActions(api, page.id).forEachIndexed { index, command ->
                         if (index == 0)
-                            Button(
+                            StoreButton(
                                 onClick = { action = command },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
@@ -782,7 +761,7 @@ internal fun ResourceScreen(
                         }
                     }
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) LoadingRows(compact = rows.isNotEmpty())
                 error?.let { InlineMessage(it, true) }
                 if (countError.isNotBlank()) InlineMessage(countError, true)
                 if (!busy && rows.isEmpty() && page.path.isNotBlank() && error == null)
@@ -791,8 +770,9 @@ internal fun ResourceScreen(
                         else "No hay registros para estos filtros."
                     )
                 result?.let { saved ->
-                    Card {
+                    OutlinedCard(Modifier.enter()) {
                         Column(Modifier.padding(10.dp)) {
+                            SuccessMark()
                             Text(administrationResultTitle(page.id), style = MaterialTheme.typography.titleMedium)
                             if (saved.isJsonObject && page.id !in listOf("roles", "users", "staff", "stores"))
                                 RecordValues(
@@ -805,8 +785,8 @@ internal fun ResourceScreen(
                 }
             }
         }
-        itemsIndexed(rows, key = { index, row -> administrationItemKey(page.id, row.adminText("id"), index) }) { _, row ->
-            Card(Modifier.fillMaxWidth()) {
+        itemsIndexed(rows, key = { index, row -> administrationItemKey(page.id, row.adminText("id"), index) }) { index, row ->
+            OutlinedCard(Modifier.fillMaxWidth().enter(index)) {
                 Column(
                     Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -931,7 +911,7 @@ private fun ImageUploadDialog(
     var mime by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    AlertDialog(
+    StoreDialog(
         onDismissRequest = { if (!busy) close() },
         title = { Text("Imagen del producto") },
         text = {
@@ -949,7 +929,7 @@ private fun ImageUploadDialog(
             }
         },
         confirmButton = {
-            Button(
+            StoreButton(
                 enabled = !busy && bytes != null,
                 onClick = {
                     scope.launch {
@@ -1124,7 +1104,7 @@ fun RecordValues(row: JsonObject, finance: Boolean, depth: Int = 0) {
                 when {
                     value.isJsonPrimitive ->
                         Text(
-                            "${labels[key]}: ${if (key.endsWith("_cents")) "S/ " + formatCents(value.asLong) else if (value.asJsonPrimitive.isBoolean) if (value.asBoolean) "Sí" else "No" else if (key == "action") auditActionLabel(value.asString) else displayValue(value.asString)}"
+                            "${labels[key]}: ${if (key.endsWith("_cents")) "S/ " + formatCents(value.asLong) else if (value.asJsonPrimitive.isBoolean) if (value.asBoolean) "Sí" else "No" else if (key == "action") auditActionLabel(value.asString) else if (key.endsWith("_at")) localBusinessTime(value.asString) else displayValue(value.asString)}"
                         )
                     depth < 3 && value.isJsonObject -> {
                         Text(labels[key].orEmpty(), style = MaterialTheme.typography.titleSmall)

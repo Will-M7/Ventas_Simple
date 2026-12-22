@@ -25,7 +25,7 @@ class WorkspaceNavigationTest {
         val full = session(permissions = PermissionChecker.OPERATIONAL_PERMISSIONS.toList())
         val screens = workspaceScreens(full)
         assertEquals(STORE_SCREENS.map { it.id }, screens.map { it.id })
-        assertEquals(11, screens.size)
+        assertEquals(10, screens.size)
         assertTrue(screens.all { it.modules == listOf(it.id) })
         val tabs = workspaceTabs(full)
         assertEquals(listOf("pos", "sales", "web", "more", "profile"), tabs.map { it.id })
@@ -42,20 +42,18 @@ class WorkspaceNavigationTest {
         assertEquals(1, workspaceTabs(five).count { it.id == "profile" })
     }
 
-    @Test fun sharedCatalogReadsExposeLabelsAlongsideTheAssignedWorkspace() {
+    @Test fun sharedCatalogReadsDoNotAddASeparateLabelScreen() {
         for (screen in STORE_SCREENS.filter { it.id != "profile" }) {
             val own = session(permissions = screen.grants)
             val main = when (screen.id) {
                 "inventory_catalog" -> listOf("inventory_catalog", "kardex")
-                "barcodes" -> listOf("inventory_catalog")
                 else -> listOf(screen.id)
             }
-            val labels = listOf("barcodes").filter { "productos.ver" in screen.grants }
-            assertEquals(screen.id, main + labels + "profile", workspaceScreens(own).map { it.id })
+            assertEquals(screen.id, main + "profile", workspaceScreens(own).map { it.id })
         }
-        assertEquals(listOf("productos"), roleApiScreens(listOf("barcodes")))
-        assertEquals(listOf("barcodes", "profile"), selectedStoreScreens(listOf("productos.ver"), listOf("productos")))
-        assertTrue(roleScreenGrants(listOf("productos.ver"), listOf("profile"), listOf("barcodes"), listOf("productos")).isEmpty())
+        assertFalse(STORE_SCREENS.any { it.id == "barcodes" })
+        assertEquals(listOf("inventory_catalog", "profile"), selectedStoreScreens(listOf("productos.ver"), listOf("productos")))
+        assertTrue(roleScreenGrants(listOf("productos.ver"), listOf("profile"), listOf("inventory_catalog"), listOf("productos")).isEmpty())
         val unassigned = session(assigned = false, permissions = PermissionChecker.OPERATIONAL_PERMISSIONS.toList())
         assertEquals(listOf("profile"), workspaceTabs(unassigned).map { it.id })
         assertFalse(requiresStoreSelection(unassigned))

@@ -190,7 +190,7 @@ La nueva migración `0005_unified_admin_google_screens.sql` es aditiva. No modif
 | `POST /api/v2/auth/google/recover-password` | Público, `{ id_token, new_password }`; contraseña mínima de ocho caracteres, hash Argon2id y revocación de sesiones. |
 | `PATCH /api/v2/products/{id}/global-price` | Pantalla `sucursales` y elevación, `{ price_cents }`; acción opcional que reemplaza el precio en todas las sucursales configuradas, sin crear configuraciones nuevas. |
 
-`GOOGLE_CLIENT_ID` es opcional: sin él, los intentos de verificar Google responden 503 en español; el acceso por contraseña continúa funcionando. Se valida firma RS256 con el JWKS oficial de Google, audiencia, emisor, expiración y correo verificado. La vinculación y recuperación nunca crean usuarios ni buscan cuentas por correo. Al vincular o desvincular hay que renovar la sesión mediante login, porque cambia `session_version`. Las pruebas usan claves RSA de prueba y verifican firmas reales sin depender de una cuenta Google ni de Internet.
+El cliente web `GOOGLE_CLIENT_ID` y el cliente Android opcional `GOOGLE_ANDROID_CLIENT_ID` sirven de configuración inicial. `GET /api/v2/auth/google/config` publica el estado y la audiencia habilitada. Un administrador con acceso a Usuarios puede consultar `GET /api/v2/settings/google` y guardar con elevación `PUT /api/v2/settings/google` (`enabled`, `client_id` y opcionalmente `android_client_id`). Esta configuración prevalece sobre el entorno. Sin Google habilitado el acceso por contraseña sigue funcionando. Se valida firma RS256 con el JWKS oficial de Google, audiencia, emisor, expiración y correo verificado. La vinculación y recuperación nunca crean usuarios ni buscan cuentas por correo. Al vincular o desvincular hay que renovar la sesión mediante login, porque cambia `session_version`. Las pruebas usan claves RSA de prueba y verifican firmas reales sin depender de una cuenta Google ni de Internet.
 
 Los roles locales aceptan `screens` en creación/edición, independientemente de `permission_keys`: `pos`, `productos`, `inventario_catalogo`, `gastos`, `caja`, `personal`, `usuarios`, `roles`, `precios`, `dashboard`, `finanzas_tienda`, `pedidos_web`. Se aceptan también los alias históricos `inventario`, `catalogo_precios` y `compras`. Una pantalla habilita sus permisos de acceso; los permisos de acciones adicionales siguen configurándose en `permission_keys`.
 
@@ -229,9 +229,11 @@ Los alias también se reconocen al resolver roles antiguos persistidos. El admin
 }
 ```
 
-`operation_id`, costo, precio e inventario inicial son obligatorios; `min_stock` vale 0 y disponibilidad web vale true por defecto. Si el barcode existe, se vincula ese producto global sin reemplazar sus datos globales. La configuración local queda activa. El stock inicial se suma con promedio ponderado y movimiento `COMPRA`; debita Mercaderías (201) y acredita Proveedores (421), sin registrar un pago. Para documentar una compra pagada con comprobante se usa Gastos. Cuando no hay stock y el inicial es cero, se conserva el costo introducido para futuros ajustes. La respuesta incluye `product_id`, `store_product`, `movements` y `journal_entry_id`. Un reintento idéntico devuelve 200 sin duplicar efectos; una reutilización incompatible devuelve 409.
+El alta completa exige `operation_id`, costo, precio e inventario inicial. La sucursal puede dar de alta productos hasta 168 horas después de su creación, inclusive. `GET /api/v2/stores/{store}/products/setup` devuelve la hora del servidor y `within_initial_setup`. El escáner usa `products/lookup?barcode=...` y `products/next-barcode` bajo la misma ruta de sucursal. Con `master_product_id` se puede editar la identidad compartida con permiso global. El movimiento de apertura es `AJUSTE_POSITIVO` y el asiento debita Mercaderías (201) y acredita Capital de apertura (501). Un reintento idéntico de una operación confirmada funciona aun después del vencimiento.
 
-`PATCH /api/v2/stores/{store}/products/{product}` conserva campos omitidos y activa/crea el vínculo faltante; admite `sale_price_cents`, `min_stock`, `is_available_web`, `is_active: true`. También sigue disponible PUT. `POST /api/v2/stores/{store}/inventory/adjust` usa el contrato existente de `/inventory/adjustments` (`operation_id`, `product_id`, `quantity_delta`, `notes`) y activa el vínculo automáticamente. Se siguen rechazando productos globales inactivos y stock negativo. Una configuración nueva sin precio usa cero hasta que se configure su precio.
+En compras, `expenses/next-barcode` sigue disponible. `POST /api/v2/stores/{store}/expenses` acepta por ítem `product_id` y un nuevo `sale_price_cents` opcional, o bien `product` con `barcode`, `name`, `category_id` opcional y `image_base64` opcional (JPEG), además del precio de venta obligatorio. Ambos formatos exigen `quantity` y `unit_cost_cents`. La compra, el vínculo local, el movimiento y los asientos se confirman juntos.
+
+`PATCH /api/v2/stores/{store}/products/{product}` y PUT conservan los campos omitidos. Para un producto vinculado se puede editar el precio, el mínimo y la visibilidad web en cualquier momento. `POST /api/v2/stores/{store}/inventory/adjust` y `inventory/adjustments` exigen `operation_id`, `product_id`, `quantity_delta` y `notes`. Fuera de la ventana de apertura, ni la edición local ni los ajustes de conteo pueden crear un vínculo de sucursal.
 
 Catálogos internos y públicos incluyen `brand` y permiten buscar por ella con `q`. Los catálogos internos también buscan por `internal_code` y `barcode`. La tienda pública y el checkout solo muestran/aceptan vínculos activos y disponibles para web. Los catálogos públicos conservan la exclusión de costos privados.
 
@@ -258,6 +260,8 @@ Productos y comprobantes aceptan JPG, PNG y WebP de hasta **5 MiB (5 242 880 byt
 
 ### Verificación
 
+La prueba de ciclo completo en `tests/branch-lifecycle-e2e.test.ts` usa el cliente HTTP y la validación de respuestas de `web-storefront`. Instala primero las dependencias de ambos módulos. Ejecuta la suite con una base de pruebas desechable.
+
 ```bash
 cd backend-ts
 npm run build
@@ -273,3 +277,20 @@ La migración `0007_product_code_customer_sale_and_expense_cart.sql` copia el de
 `POST /api/v2/stores/{store}/sales` acepta `customer_type` con valor predeterminado `RAPIDA`, además de `customer_name`, `customer_doc` y `customer_address`. `PERSONA` requiere nombre y admite DNI o CE opcional. `EMPRESA` requiere razón social y un RUC de 11 dígitos. El listado y `GET /api/v2/stores/{store}/sales/{sale}` devuelven los datos de cliente y un arreglo `items`, incluso si el registro histórico no tiene líneas. Los vendedores solo acceden a sus propias ventas.
 
 La subida de imagen de producto admite `image` o `file` mediante multipart y mantiene la subida directa para los clientes existentes. Los errores de validación devuelven JSON en español. Un archivo multipart que excede 5 242 880 bytes recibe 413. Si una foto de producto crece por encima del límite al convertirla a PNG, el servidor reduce sus dimensiones conservando la proporción.
+
+### Integración entre sucursales y clientes
+
+La migración `0009_relative_product_images.sql` quita el origen HTTP o HTTPS de las fotos antiguas que apuntan a archivos gestionados por el sistema. Una ruta desconocida detiene la migración para preservar el dato. Las fotos quedan en `/uploads/products/{uuid}.png` y los comprobantes en `/uploads/receipts/{uuid}.png` o `.pdf`. Las aplicaciones resuelven los endpoints de descarga contra el servidor configurado. Los comprobantes requieren permiso en la sucursal de origen.
+
+Para el punto de venta, `GET /api/v2/stores/{store}/products?for_sale=true` filtra los productos activos con vínculo activo y stock positivo antes de paginar. El servidor vuelve a validar existencias y precio dentro de la transacción de venta. En web se descuenta el inventario y se contabiliza la venta al confirmar el pago. La entrega comprueba la venta y la salida de cada artículo en el Kardex de esa sucursal sin duplicar el descuento.
+
+`GET /api/v2/auth/google/config` conserva `enabled` y añade `googleEnabled` y `reason`. Si falta el identificador en la configuración efectiva devuelve `missing_client_id`. Si el administrador deshabilitó Google devuelve `disabled_by_admin`. Los ajustes guardados desde Perfil prevalecen sobre las variables de entorno.
+
+## Marcas, alias y exportaciones de inventario
+
+La migración aditiva `0010_brands_and_product_aliases.sql` reúne las marcas anteriores sin distinguir mayúsculas y mantiene la columna de texto para clientes previos. `brand_id` y `search_aliases` pertenecen al producto maestro. Para quitar la marca envía `brand_id: null`. Para vaciar los alias envía `search_aliases: []`. La búsqueda pública por `q` se resuelve en SQL sin devolver los alias.
+
+- En `/api/v2/categories` y `/api/v2/brands` se puede listar y crear. Cada recurso admite GET, PATCH y DELETE por identificador. El borrado desvincula los productos en la misma transacción.
+- `PATCH /api/v2/{categories|brands}/{id}/products` recibe `{"product_ids":["..."],"assign":true}`. Con `false` quita los vínculos de ese grupo. La operación acepta hasta 1000 identificadores y comprueba su pertenencia a la sucursal cuando hay contexto local.
+- `POST /api/v2/brands/{id}/logo` acepta una imagen en el campo multipart `image` o en el cuerpo binario. DELETE retira el logo. Solo se sirven públicamente rutas de logos vigentes.
+- `GET /api/v2/branches/{branchId}/products/export?format=xlsx|pdf` requiere autorización para productos o inventario de la sucursal. Los filtros opcionales son `q` y `status` (`ALL`, `EN_STOCK`, `STOCK_BAJO` o `SIN_STOCK`). El costo y la valorización se calculan para la cuenta raíz o los permisos financieros o de ingreso de compras. Los archivos usan la zona horaria de Lima y se generan en memoria.

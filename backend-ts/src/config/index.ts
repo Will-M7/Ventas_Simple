@@ -22,6 +22,7 @@ const schema = z.object({
   BOOTSTRAP_ADMIN_USER: z.string().optional(),
   BOOTSTRAP_ADMIN_PASS: z.union([z.literal(''), password]).optional(),
   GOOGLE_CLIENT_ID: z.string().trim().optional(),
+  GOOGLE_ANDROID_CLIENT_ID: z.string().trim().optional(),
   BUSINESS_TIME_ZONE: z.literal('America/Lima').default('America/Lima'),
   CORS_ALLOWED_ORIGINS: z.string().default(''),
   PUBLIC_CORS_ALLOWED_ORIGINS: z.string().default(''),

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { AnimatedNumber, SelectionLine } from "./motion";
 import { orderReference } from "@/lib/order-reference";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -43,6 +44,10 @@ export function Checkout({ storeId }: { storeId: string }) {
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const submitting = useRef(false);
+  const confirmation = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (receipt) confirmation.current?.focus();
+  }, [receipt]);
   useEffect(() => {
     if (!ready) return;
     try {
@@ -185,7 +190,9 @@ export function Checkout({ storeId }: { storeId: string }) {
               <Check size={35} />
             </div>
             <span className="eyebrow">PEDIDO RECIBIDO</span>
-            <h1>¡Gracias por elegir cerca!</h1>
+            <h1 ref={confirmation} tabIndex={-1}>
+              ¡Gracias por elegir Mayis!
+            </h1>
             <p>Guarda tu código y sigue el estado de tu pedido.</p>
             <div className="confirmation-card">
               <label className="field-label">CÓDIGO DE TU PEDIDO</label>
@@ -332,6 +339,7 @@ export function Checkout({ storeId }: { storeId: string }) {
                         <span>{label}</span>
                       </label>
                     ))}
+                    <SelectionLine selected={provider} />
                   </div>
                 </fieldset>
                 <Notice>
@@ -353,6 +361,7 @@ export function Checkout({ storeId }: { storeId: string }) {
                 )}
                 <button
                   className="button wide submit-order"
+                  aria-busy={busy}
                   disabled={busy || !ready || !!totalError}
                 >
                   {busy
@@ -373,7 +382,7 @@ export function Checkout({ storeId }: { storeId: string }) {
                   <div className="summary-line" key={item.product.product_id}>
                     <span>
                       <b>{item.quantity} ×</b> {item.product.name.toUpperCase()}
-                      {item.product.brand && (
+                      {item.product.brand && !item.product.brand_logo_url && (
                         <span className="product-brand">
                           {item.product.brand}
                         </span>
@@ -388,7 +397,9 @@ export function Checkout({ storeId }: { storeId: string }) {
                 ))}
                 <div className="summary-total">
                   <span>Total a pagar</span>
-                  <strong>{formatPEN(total)}</strong>
+                  <strong>
+                    <AnimatedNumber value={total} money />
+                  </strong>
                 </div>
                 <Link href={`/tienda/${storeId}`} className="text-link">
                   Revisar carrito

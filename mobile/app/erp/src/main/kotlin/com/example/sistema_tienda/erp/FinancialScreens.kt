@@ -46,11 +46,7 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                         p.can("dashboard.operativo_tienda") ||
                         p.can("dashboard.finanzas_tienda"))
             ) {
-                val from =
-                    java.time.OffsetDateTime.parse(current.string("opened_at"))
-                        .atZoneSameInstant(java.time.ZoneId.of("America/Lima"))
-                        .toLocalDate()
-                        .toString()
+                val from = DateTimeParser.parse(current.string("opened_at"))?.toLocalDate()?.toString().orEmpty()
                 var offset = 0
                 val collected = mutableListOf<JsonObject>()
                 var pageTotal: Long
@@ -117,7 +113,7 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                 OutlinedButton(onClick = { history = true }) { Text("Ver Historial") }
         }
         OutlinedButton(onClick = { refresh++ }, enabled = !busy) { Text("Actualizar turno") }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) LoadingRows(compact = true)
         if (error.isNotBlank()) InlineMessage(error, true)
         val current = session
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -127,7 +123,7 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                         StateLabel("Arqueo confirmado", success = true)
                         Metric(
                             "Efectivo esperado",
-                            "S/ ${formatCents(result.long("expected_cash_cents")?:0L)}",
+                            result.long("expected_cash_cents") ?: 0L,
                         )
                         val difference = result.long("difference_cents") ?: 0L
                         Text(
@@ -156,7 +152,7 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
-                        Button(
+                        StoreButton(
                             onClick = {
                                 action =
                                     ActionSpec(
@@ -179,21 +175,20 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
             if (current != null) {
                 item {
                     Panel {
-                        StateLabel("Turno abierto")
+                        StateLabel("Turno abierto", success = true)
                         Text(
-                            "Apertura: ${current.string("opened_at").take(16).replace('T',' ')}",
+                            "Apertura: ${localBusinessTime(current.string("opened_at"))}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Metric(
                                 "Fondo inicial",
-                                "S/ ${formatCents(current.long("opening_amount_cents")?:0L)}",
+                                current.long("opening_amount_cents") ?: 0L,
                                 Modifier.weight(1f),
                             )
                             Metric(
                                 "Ingresos en efectivo",
-                                income?.let { "S/ ${formatCents(it)}" } ?: "No disponible",
-                                Modifier.weight(1f),
+                                income, Modifier.weight(1f), index = 1,
                             )
                         }
                         InlineMessage(
@@ -225,7 +220,7 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                                     Text("Registrar Gasto")
                                 }
                             if (p.can("caja.abrir_cerrar"))
-                                Button(
+                                StoreButton(
                                     onClick = {
                                         action =
                                             ActionSpec(
@@ -264,8 +259,8 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                itemsIndexed(sales, key = { index, row -> administrationItemKey("sales", row.adminText("id"), index) }) { _, sale ->
-                    Panel {
+                itemsIndexed(sales, key = { index, row -> administrationItemKey("sales", row.adminText("id"), index) }) { index, sale ->
+                    Panel(Modifier.enter(index)) {
                         Text(
                             "Venta ${sale.string("receipt_series")}-${sale.long("receipt_number")?:0}",
                             style = MaterialTheme.typography.titleSmall,
@@ -274,8 +269,8 @@ internal fun CashScreen(api: ErpClient, platform: PlatformUi) {
                         Text("Efectivo: S/ ${formatCents(sale.long("cash_amount_cents")?:0L)}")
                     }
                 }
-                itemsIndexed(expenses, key = { index, row -> administrationItemKey("expenses", row.adminText("id"), index) }) { _, expense ->
-                    Panel {
+                itemsIndexed(expenses, key = { index, row -> administrationItemKey("expenses", row.adminText("id"), index) }) { index, expense ->
+                    Panel(Modifier.enter(index)) {
                         Text(
                             "Gasto · ${expense.string("category")}",
                             style = MaterialTheme.typography.titleSmall,
@@ -353,7 +348,7 @@ internal fun FinanceScreen(api: ErpClient) {
                 Text("Filtrar")
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) LoadingRows(compact = data != null)
         if (error.isNotBlank()) InlineMessage(error, true)
         val report = data
         if (report != null)
@@ -376,8 +371,7 @@ internal fun FinanceScreen(api: ErpClient) {
                                 group.forEach { (title, key) ->
                                     Metric(
                                         title,
-                                        "S/ ${formatCents(report.long(key)?:0L)}",
-                                        Modifier.weight(1f),
+                                        report.long(key) ?: 0L, Modifier.weight(1f), index = metrics.indexOfFirst { it.second == key },
                                     )
                                 }
                             }
@@ -394,8 +388,8 @@ internal fun FinanceScreen(api: ErpClient) {
                 itemsIndexed(
                     report.objectRows("by_store"),
                     key = { index, store -> administrationItemKey("stores", store.adminText("store_id"), index) },
-                ) { _, store ->
-                    Panel {
+                ) { index, store ->
+                    Panel(Modifier.enter(index)) {
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -428,10 +422,7 @@ internal fun FinanceScreen(api: ErpClient) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(title, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "S/ ${formatCents(store.long(key)?:0L)}",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
+                            StoreNumber(store.long(key) ?: 0L, style = MaterialTheme.typography.titleSmall)
                         }
                     }
                 }

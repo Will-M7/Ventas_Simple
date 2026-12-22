@@ -30,9 +30,14 @@ const names = [
 const products = names.map((name, i) => ({
   product_id: `44444444-4444-4444-8444-${String(i + 1).padStart(12, "0")}`,
   sku: `PROD-${i + 1}`,
-  barcode: null,
+  barcode: i === 0 ? "2026121700184" : null,
   name,
   brand: i === 0 ? "Marca Andina" : null,
+  brand_name: i === 0 ? "Marca Andina" : null,
+  brand_logo_url:
+    i === 0
+      ? "/uploads/products/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.png"
+      : null,
   description: null,
   category_id: cid,
   category_name: "Despensa",
@@ -71,6 +76,15 @@ http
     }
     const u = new URL(req.url, "http://localhost:3001");
     const p = u.pathname;
+    if (p === products[0].brand_logo_url) {
+      res.setHeader("Content-Type", "image/png");
+      return res.end(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      );
+    }
     let body = "";
     for await (const chunk of req) body += chunk;
     const send = (status, json) => {
@@ -93,7 +107,17 @@ http
       const items = catalog(storeId).filter(
         (i) =>
           !u.searchParams.get("q") ||
-          i.name.toLowerCase().includes(u.searchParams.get("q").toLowerCase()),
+          [
+            i.name,
+            i.brand_name,
+            i.barcode,
+            i.category_name,
+            i.product_id === products[0].product_id ? "infusión serrana" : null,
+          ].some((field) =>
+            field
+              ?.toLowerCase()
+              .includes(u.searchParams.get("q").toLowerCase()),
+          ),
       );
       return send(200, { items, total: items.length, limit: 12, offset: 0 });
     }

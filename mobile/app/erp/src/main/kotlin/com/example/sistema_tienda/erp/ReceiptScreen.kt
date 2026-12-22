@@ -52,7 +52,8 @@ internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformU
         try {
             val cached = runCatching { api.receipts.load(api.scope(), sale.string("id")) }.getOrNull()
             if (cached != null || sale.has("items")) receipt = api.savedReceipt(sale, cached?.store ?: api.fallbackReceiptStore())
-            val store = try { api.loadReceiptStore() } catch (e: CancellationException) { throw e } catch (_: Exception) { receipt?.store ?: api.fallbackReceiptStore() }
+            val store = if (sale.get("store")?.isJsonObject == true) api.fallbackReceiptStore()
+                else try { api.loadReceiptStore() } catch (e: CancellationException) { throw e } catch (_: Exception) { receipt?.store ?: api.fallbackReceiptStore() }
             receipt = api.savedReceipt(sale, store)
             if (receipt?.itemsAvailable == true && cached == null) api.receipts.save(api.scope(), receipt!!)
         } catch (e: CancellationException) { throw e }
@@ -71,7 +72,7 @@ internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformU
             finally { busy = false }
         }
     }
-    AlertDialog(
+    StoreDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Comprobante de Venta") },
         text = {
@@ -82,12 +83,10 @@ internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformU
                 receipt?.customerPhone?.let { Text("Teléfono: $it") }
                 if (detailError.isNotBlank()) InlineMessage(detailError, true)
                 if (receipt?.itemsAvailable == false) InlineMessage("El servidor no proporciona los productos de esta venta y este dispositivo no conserva su comprobante. Solo puedes imprimir o exportar un resumen con su total.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TicketPaper.entries.forEach { option -> FilterChip(paper == option, {
-                        paper = option
-                        runCatching { api.local.write("ticket_paper", option.name) }
-                            .onFailure { error = "No se pudo guardar el ancho de papel." }
-                    }, enabled = !busy, label = { Text(option.label) }) }
+                StoreTabs(TicketPaper.entries.map { it to it.label }, paper, !busy) { option ->
+                    paper = option
+                    runCatching { api.local.write("ticket_paper", option.name) }
+                        .onFailure { error = "No se pudo guardar el ancho de papel." }
                 }
                 receipt?.let { value ->
                     val preview = remember(value, paper) {
@@ -103,9 +102,9 @@ internal fun ReceiptDialog(api: ErpClient, sale: JsonObject, platform: PlatformU
                 }
                 if (error.isNotBlank()) InlineMessage(error, true)
                 if (message.isNotBlank()) Text(message)
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) LoadingRows(compact = true)
                 if (receipt != null) {
-                    Button(onClick = { output(false) }, enabled = !busy && platform.receiptOutput != null, modifier = Modifier.fillMaxWidth()) { Text("Imprimir ticket") }
+                    StoreButton(onClick = { output(false) }, enabled = !busy && platform.receiptOutput != null, modifier = Modifier.fillMaxWidth()) { Text("Imprimir ticket") }
                     OutlinedButton(onClick = { output(true) }, enabled = !busy && platform.receiptOutput != null, modifier = Modifier.fillMaxWidth()) { Text("Exportar PDF") }
                 }
                 if (!busy) extraAction?.invoke()

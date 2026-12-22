@@ -65,12 +65,15 @@ internal fun ProfileScreen(api: ErpClient, session: Session, platform: PlatformU
                 Text(session.origin, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        var googleRefresh by remember { mutableIntStateOf(0) }
+        if (session.checker.hasGlobalScreen("usuarios")) GoogleSettings(api) { googleRefresh++ }
+        GoogleConfigurationNotice(api, googleRefresh)
         GoogleProfile(api, session, platform)
         if (session.login.user.system_role == "SUPER_ADMIN") platform.biometrics?.let { BiometricPreference(api, it) }
         OutlinedButton(onClick = password, modifier = Modifier.fillMaxWidth()) {
             Text("Cambiar mi contraseña")
         }
-        Button(
+        OutlinedButton(
             onClick = {
                 try {
                     api.logout()
@@ -92,18 +95,7 @@ internal fun ClosingScreen(api: ErpClient, platform: PlatformUi) {
     var section by remember { mutableStateOf("periods") }
     var store by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(
-                section == "periods",
-                { section = "periods" },
-                label = { Text("Cierres mensuales") },
-            )
-            FilterChip(
-                section == "cashHistory",
-                { section = "cashHistory" },
-                label = { Text("Arqueos de caja") },
-            )
-        }
+        StoreTabs(listOf("periods" to "Cierres mensuales", "cashHistory" to "Arqueos de caja"), section) { section = it }
         if (section == "periods")
             ResourceScreen(
                 api,
@@ -133,7 +125,6 @@ internal fun ClosingScreen(api: ErpClient, platform: PlatformUi) {
 @Composable
 private fun StoreChoice(api: ErpClient, selected: String, changed: (String) -> Unit) {
     var stores by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var expanded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         try {
@@ -145,24 +136,6 @@ private fun StoreChoice(api: ErpClient, selected: String, changed: (String) -> U
             error = e.message.orEmpty()
         }
     }
-    Box {
-        OutlinedButton(onClick = { expanded = true }) {
-            Text(
-                stores.firstOrNull { it.string("id") == selected }?.string("name")
-                    ?: "Elegir sucursal"
-            )
-        }
-        DropdownMenu(expanded, { expanded = false }) {
-            stores.forEach { store ->
-                DropdownMenuItem(
-                    text = { Text(store.string("name")) },
-                    onClick = {
-                        changed(store.string("id"))
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
+    StoreTabs(stores.map { it.string("id") to it.string("name") }, selected, onSelect = changed)
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
 }

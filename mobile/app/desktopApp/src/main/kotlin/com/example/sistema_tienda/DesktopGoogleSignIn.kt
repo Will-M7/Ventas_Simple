@@ -26,7 +26,10 @@ class DesktopGoogleSignIn(
         Desktop.getDesktop().browse(uri)
     },
 ) : GoogleSignIn {
-    override suspend fun idToken(): String = withContext(Dispatchers.IO) {
+    suspend fun idToken() = idToken(clientId)
+
+    override suspend fun idToken(serverClientId: String): String = withContext(Dispatchers.IO) {
+        val clientId = serverClientId.ifBlank { this@DesktopGoogleSignIn.clientId }
         if (clientId.isBlank()) throw GoogleAccessException("El acceso con Google aún no está habilitado en esta aplicación. Solicita su activación al administrador.")
         if (!clientId.matches(Regex("[A-Za-z0-9._-]+"))) throw GoogleAccessException("La configuración del acceso con Google no es válida. Solicita su revisión al administrador.")
         require(port in 1..65535)

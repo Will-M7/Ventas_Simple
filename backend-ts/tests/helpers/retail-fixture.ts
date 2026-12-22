@@ -20,7 +20,7 @@ export function status(result: { status: number; body: any }, expected: number) 
   assert.equal(result.status, expected, JSON.stringify(result.body));
   return result.body;
 }
-export async function fixture(t: TestContext) {
+export async function fixture(t: TestContext, names: [string, string] = ['Centro', 'Norte']) {
   assert.ok(process.env.TEST_DATABASE_URL, 'PostgreSQL real desechable requerido');
   const owner = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
   const schema = 'v23_' + randomUUID().replaceAll('-', '');
@@ -87,8 +87,8 @@ export async function fixture(t: TestContext) {
   }
   const root = await login('root');
   const create = async (path: string, body: unknown) => status(await api(path, 'POST', body, root), 201);
-  const store = await create('/stores', { code: 'V23', name: 'Centro', receipt_series: 'B123' });
-  const other = await create('/stores', { code: 'V23B', name: 'Norte', receipt_series: 'B124' });
+  const store = await create('/stores', { code: 'V23', name: names[0], receipt_series: 'B123' });
+  const other = await create('/stores', { code: 'V23B', name: names[1], receipt_series: 'B124' });
   const base = `/stores/${store.id}`;
   async function collaborator(screens: string[], permission_keys: string[] = [], branch = store.id) {
     const username = 'u' + randomUUID().slice(0, 8);

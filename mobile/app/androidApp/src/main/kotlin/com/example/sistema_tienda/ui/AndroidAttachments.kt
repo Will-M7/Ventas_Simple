@@ -147,3 +147,11 @@ suspend fun openAndroidExpenseDocument(context: Context, bytes: ByteArray, mime:
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Ver comprobante"))
     }
 }
+
+internal fun androidScanners(): List<String> = InputDevice.getDeviceIds().toList().mapNotNull { id ->
+    val device = InputDevice.getDevice(id) ?: return@mapNotNull null
+    if (device.isVirtual || !device.supportsSource(InputDevice.SOURCE_KEYBOARD) ||
+        device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) ||
+        (android.os.Build.VERSION.SDK_INT >= 29 && !device.isExternal)) null
+    else device.name + " · HID / teclado externo (USB o Bluetooth)"
+}

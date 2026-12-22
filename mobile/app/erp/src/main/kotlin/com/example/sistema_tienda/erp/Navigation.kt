@@ -15,7 +15,7 @@ fun workspaceScreens(session: Session): List<WorkspaceTab> {
     }
     if (session.store == null) return listOf(WorkspaceTab("profile", "Perfil"))
     return STORE_SCREENS.filter { screen ->
-        screen.id == "profile" || (screen.id == "barcodes" && p.can("productos.ver")) || screen.access.any(p::can) ||
+        screen.id == "profile" || screen.access.any(p::can) ||
             (screen.id == "inventory_catalog" && p.can("productos.ver") && STORE_SCREENS.none { it.id != "inventory_catalog" && it.access.any(p::can) })
     }.map { WorkspaceTab(it.id, it.title, listOf(it.id)) }
 }

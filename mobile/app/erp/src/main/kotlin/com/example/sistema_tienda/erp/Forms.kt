@@ -247,13 +247,14 @@ internal fun ReferenceInput(
                                 queryString(
                                     mapOf(
                                         "q" to applied,
+                                        "system_role" to if (path == "users") "NONE" else "",
                                         "limit" to "30",
                                         "offset" to offset.toString(),
                                     )
                                 )
                         )
                         .asJsonObject
-                rows = data.objectRows("items")
+                rows = data.objectRows("items").filter { path != "users" || it.string("system_role") == "NONE" }
                 total = data.long("total") ?: rows.size.toLong()
             } catch (e: CancellationException) {
                 throw e
@@ -263,7 +264,7 @@ internal fun ReferenceInput(
                 loading = false
             }
         }
-        AlertDialog(
+        StoreDialog(
             onDismissRequest = { choosing = false },
             title = { Text(field.label) },
             text = {
@@ -281,7 +282,7 @@ internal fun ReferenceInput(
                     ) {
                         Text("Buscar")
                     }
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (loading) LoadingRows(compact = true)
                     Text(error, color = MaterialTheme.colorScheme.error)
                     rows
                         .filter { row ->
@@ -531,7 +532,7 @@ fun CommandDialog(
             }
         }
     }
-    AlertDialog(
+    StoreDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text(action.title) },
         text = {
@@ -600,10 +601,8 @@ fun CommandDialog(
                         }
                     }
                         .getOrNull()
-                    Text(
-                        total?.let { "Total de compra: S/ ${formatCents(it)}" }
-                            ?: "Completa cantidades y costos válidos dentro de rango"
-                    )
+                    if (total != null) StoreNumber(total, "Total de compra: ")
+                    else Text("Completa cantidades y costos válidos dentro de rango")
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (pending != null)
@@ -622,7 +621,7 @@ fun CommandDialog(
             }
         },
         confirmButton = {
-            Button(
+            StoreButton(
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors =
                     if (impact != null)
@@ -630,7 +629,8 @@ fun CommandDialog(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError,
                         )
-                    else ButtonDefaults.buttonColors(),
+                    else null,
+                busy = busy,
                 enabled =
                     !busy &&
                         (pending == null || action.replaySafe) &&
@@ -646,7 +646,7 @@ fun CommandDialog(
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cerrar") } },
     )
     if (confirmImpact)
-        AlertDialog(
+        StoreDialog(
             onDismissRequest = { confirmImpact = false },
             title = { Text("Confirmar: ${action.title}") },
             text = {
@@ -666,7 +666,7 @@ fun CommandDialog(
                 }
             },
             confirmButton = {
-                Button(
+                StoreButton(
                     onClick = {
                         confirmImpact = false
                         impactApproved = true

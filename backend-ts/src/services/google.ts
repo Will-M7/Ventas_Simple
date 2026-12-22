@@ -2,12 +2,26 @@ import { createRemoteJWKSet, jwtVerify, errors } from 'jose';
 import type { JWTVerifyGetKey } from 'jose';
 import type pg from 'pg';
 import type { Config } from '../config/index.js';
-import { rows, scalar } from '../db/index.js';
+import { rows, scalar, type DB } from '../db/index.js';
 import { write, type Actor } from './access.js';
 import { actorColumns, actorTables, hashPassword, session } from './auth.js';
 import { audit } from './ledger.js';
 import { ApiError, conflict, unauthorized } from '../utils/errors.js';
 import { password } from '../utils/validation.js';
+
+export async function googleSettings(db: DB, config: Config) {
+  const [settings] = await rows<{ enabled: boolean; client_id: string; android_client_id: string | null }>(
+    db,
+    'SELECT enabled,client_id,android_client_id FROM google_auth_settings WHERE singleton',
+  );
+  return (
+    settings ?? {
+      enabled: Boolean(config.GOOGLE_CLIENT_ID),
+      client_id: config.GOOGLE_CLIENT_ID ?? '',
+      android_client_id: config.GOOGLE_ANDROID_CLIENT_ID ?? null,
+    }
+  );
+}
 
 export interface GoogleIdentity {
   sub: string;
@@ -34,7 +48,9 @@ export function createGoogleVerifier(config: Config, keys: JWTVerifyGetKey = goo
         !payload.email.includes('@') ||
         payload.email.length > 320 ||
         payload.email_verified !== true ||
-        (payload.azp !== undefined && payload.azp !== config.GOOGLE_CLIENT_ID) ||
+        (payload.azp !== undefined &&
+          payload.azp !== config.GOOGLE_CLIENT_ID &&
+          payload.azp !== config.GOOGLE_ANDROID_CLIENT_ID) ||
         typeof payload.iat !== 'number' ||
         payload.iat > Math.floor(Date.now() / 1000)
       )

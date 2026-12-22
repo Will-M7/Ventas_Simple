@@ -128,7 +128,9 @@ internal suspend fun desktopBarcodePng(label: BarcodeLabel): ByteArray = withCon
             g.drawString(title, (width - g.fontMetrics.stringWidth(title)) / 2, 30)
             val origin = (width - label.modules.size * module) / 2
             label.bars().forEach { bar -> g.fillRect(origin + bar.first * module, 45, bar.count() * module, 117) }
-            g.drawString(label.value, (width - g.fontMetrics.stringWidth(label.value)) / 2, 191)
+            g.font = Font(Font.SANS_SERIF, Font.BOLD, 34)
+            while (g.fontMetrics.stringWidth(label.priceText) > width - 20) g.font = g.font.deriveFont(g.font.size2D - 1f)
+            g.drawString(label.priceText, (width - g.fontMetrics.stringWidth(label.priceText)) / 2, 197)
         } finally { g.dispose() }
     }
     ByteArrayOutputStream().use { output -> check(ImageIO.write(image, "png", output)); output.toByteArray() }

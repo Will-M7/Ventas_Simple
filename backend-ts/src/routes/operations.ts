@@ -29,6 +29,7 @@ import {
   paged,
   today,
 } from '../utils/validation.js';
+import { requireLinkedOrSetup } from '../services/initial-setup.js';
 import { bad, conflict, forbidden } from '../utils/errors.js';
 const item = z.object({ product_id: uuid, quantity }).strict();
 const customerText = (max: number) =>
@@ -53,7 +54,14 @@ const quickCustomer = {
   customer_address: null,
 } as const;
 const saleProjection = `(to_jsonb(s)-'posting_txid'-'operation_hash') ||
-  jsonb_build_object('items',COALESCE(
+  jsonb_build_object(
+    'store',(SELECT jsonb_build_object('id',st.id,'name',st.name,'code',st.code,'address',st.address,'phone',st.phone) FROM stores st WHERE st.id=s.store_id),
+    'cashier',(SELECT jsonb_build_object('id',u.id,'full_name',u.full_name,'username',u.username) FROM users u WHERE u.id=s.user_id),
+    'payment_breakdown',CASE WHEN s.payment_method='MIXTO' THEN
+      jsonb_build_array(jsonb_build_object('method','EFECTIVO','amount_cents',s.cash_amount_cents),
+                        jsonb_build_object('method','DIGITAL','amount_cents',s.total_cents-s.cash_amount_cents))
+      ELSE jsonb_build_array(jsonb_build_object('method',s.payment_method,'amount_cents',s.total_cents)) END,
+    'items',COALESCE(
     (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id),
     '[]'::jsonb
   ))`;
@@ -201,6 +209,7 @@ export function operationRoutes(r: Router, c: Context): void {
         const replay = await op.replay(tx);
         if (replay) return { status: 200, body: replay };
         await openPeriod(tx, store, today());
+        await requireLinkedOrSetup(tx, store, input.product_id);
         await activateProduct(tx, store, input.product_id);
         const st = (await stocks(tx, store, [input.product_id]))[0]!;
         const cost = multiply(st.average_cost_cents, Math.abs(input.quantity_delta));
@@ -520,6 +529,8 @@ export function operationRoutes(r: Router, c: Context): void {
           ],
         });
         const body = await saleView(tx, store, id);
+        if (body.items.length !== input.items.length || !body.receipt_series || !body.receipt_number)
+          throw conflict('No se pudo completar el comprobante de venta');
         await op.record(tx, body);
         return { status: 201, body };
       },

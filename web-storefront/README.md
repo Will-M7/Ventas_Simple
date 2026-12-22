@@ -13,7 +13,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Abre http://localhost:3000. `NEXT_PUBLIC_API_BASE_URL` debe ser el origen público del backend, por defecto `http://127.0.0.1:3001`; sin rutas, credenciales ni parámetros. Esta variable queda incorporada al build: reconstruye si cambia. En un teléfono, usa una dirección de backend accesible desde ese teléfono, no su localhost.
+Abre http://localhost:3000. Con `NEXT_PUBLIC_API_URL` vacío o apuntando a un host local, el navegador usa el nombre del equipo de la página y el puerto 3001 por HTTP. En producción configura un origen HTTP o HTTPS explícito, sin rutas ni credenciales. Si el script de LAN dejó una IP privada en `NEXT_PUBLIC_API_BASE_URL` con HTTP y puerto 3001, el navegador sustituye esa IP por el host actual. Si la API se aloja en un equipo separado, usa `NEXT_PUBLIC_API_URL` con su origen explícito. Reconstruye la web al cambiar estas variables. El origen de la tienda debe estar autorizado en el CORS público del backend.
 
 Configura **manualmente** en `backend-ts/.env`:
 
@@ -56,6 +56,8 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
+Para usar Google Chrome ya instalado, ejecuta `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e`. Las pruebas usan servidores locales de prueba y perfiles temporales.
+
 La compilación usa Webpack, compatible con entornos donde los procesos auxiliares de Turbopack no pueden abrir sockets. `npm start` sirve el build en el puerto 3000.
 
 Las pruebas unitarias cubren dinero exacto, desbordamientos, teléfonos y claves de aislamiento. Las pruebas de navegador arrancan el build en 3000 y una API pública de prueba en 3001; ambos puertos deben estar libres. Cubren móvil y escritorio, selección y aislamiento de sucursal, stock agotado, pérdida de respuesta **después** de crear el pedido, replay con cuerpo idéntico, confirmación y seguimiento. Las capturas se guardan en `test-results/`. Esta suite comprueba el frontend con el contrato público; no sustituye las pruebas de transacciones y persistencia del backend real.
@@ -83,4 +85,4 @@ Catálogo, categorías y creación de pedidos usan rutas públicas con el identi
 
 ## Catálogo v2.3
 
-El contrato público admite `brand` opcional o nula. Las tarjetas, el carrito y el checkout muestran la marca cuando existe y presentan el nombre del producto en mayúsculas; la descripción conserva su formato. La validación sigue descartando costos privados. Los precios, existencias y pedidos permanecen aislados por sucursal y origen de API. Las pruebas unitarias y los escenarios Chromium de móvil/escritorio comprueban estos datos, incluidos productos compartidos con precios y stock distintos.
+El contrato público admite `brand_name` y `brand_logo_url` y mantiene `brand` para compatibilidad. Las tarjetas muestran el nombre principal y, cuando existe, el logo resuelto contra el servidor configurado. La categoría permite filtrar. La búsqueda por alias se ejecuta en PostgreSQL y la respuesta pública omite esos nombres. La validación sigue descartando costos privados. Los precios, existencias y pedidos permanecen aislados por sucursal y origen de API. Las pruebas unitarias y los escenarios Chromium de móvil/escritorio comprueban estos datos, incluidos productos compartidos con precios y stock distintos.

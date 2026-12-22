@@ -82,7 +82,7 @@ internal fun PhotoCropRotateDialog(photo: EditablePhoto, cancel: () -> Unit, use
         return original.width * scale to original.height * scale
     }
 
-    AlertDialog(onDismissRequest = { if (!busy) cancel() }, title = { Text("Editar foto") }, text = {
+    StoreDialog(onDismissRequest = { if (!busy) cancel() }, title = { Text("Editar foto") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Canvas(Modifier.fillMaxWidth().height(250.dp).pointerInput(photo, cropping, busy) {
                 if (!cropping || busy) return@pointerInput
@@ -131,7 +131,7 @@ internal fun PhotoCropRotateDialog(photo: EditablePhoto, cancel: () -> Unit, use
             if (error.isNotBlank()) InlineMessage(error, true)
         }
     }, confirmButton = {
-        Button(enabled = !busy, onClick = {
+        StoreButton(enabled = !busy, onClick = {
             scope.launch {
                 busy = true
                 error = ""

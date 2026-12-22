@@ -105,7 +105,18 @@ export async function patchRow(
   const allowed: Record<string, string[]> = {
     stores: ['code', 'name', 'address', 'phone', 'receipt_series', 'config', 'is_active'],
     store_roles: ['name', 'description', 'default_pay_amount_cents', 'pay_frequency', 'is_active'],
-    products: ['sku', 'internal_code', 'barcode', 'name', 'description', 'brand', 'category_id', 'is_active'],
+    products: [
+      'sku',
+      'internal_code',
+      'barcode',
+      'name',
+      'description',
+      'brand',
+      'brand_id',
+      'search_aliases',
+      'category_id',
+      'is_active',
+    ],
     user_store_assignments: ['role_id', 'custom_pay_amount_cents', 'pay_frequency', 'is_active'],
   };
   const entries = Object.entries(input).filter(
@@ -433,6 +444,9 @@ export function adminRoutes(r: Router, c: Context): void {
             "UPDATE users SET is_active=false WHERE id=$1 RETURNING (to_jsonb(users)-'password_hash'-'google_sub')||jsonb_build_object('has_google_linked',google_sub IS NOT NULL)",
             [id],
           );
+          await tx.query('UPDATE user_store_assignments SET is_active=false WHERE user_id=$1 AND is_active', [
+            id,
+          ]);
           await audit(tx, s.actor.id, s.store, 'users.delete', 'users', id);
           return row;
         },
@@ -585,14 +599,16 @@ export function adminRoutes(r: Router, c: Context): void {
     const s = scope(req);
     if (!can(s, 'personal.ver') && !can(s, 'tienda.gestionar_usuarios')) throw forbidden();
     const p = page(req.query),
-      total = await scalar<number>(c.pool, 'SELECT count(*) FROM user_store_assignments WHERE store_id=$1', [
-        s.store,
-      ]);
+      total = await scalar<number>(
+        c.pool,
+        'SELECT count(*) FROM user_store_assignments WHERE store_id=$1 AND is_active',
+        [s.store],
+      );
     res.json(
       paged(
         await jsonRows(
           c.pool,
-          "SELECT to_jsonb(a)||jsonb_build_object('username',u.username,'full_name',u.full_name,'user_is_active',u.is_active,'role_name',r.name,'effective_pay_amount_cents',COALESCE(a.custom_pay_amount_cents,r.default_pay_amount_cents),'effective_pay_frequency',COALESCE(a.pay_frequency,r.pay_frequency)) FROM user_store_assignments a JOIN users u ON u.id=a.user_id JOIN store_roles r ON r.id=a.role_id AND r.store_id=a.store_id WHERE a.store_id=$1 ORDER BY u.username,a.id LIMIT $2 OFFSET $3",
+          "SELECT to_jsonb(a)||jsonb_build_object('username',u.username,'full_name',u.full_name,'user_is_active',u.is_active,'role_name',r.name,'effective_pay_amount_cents',COALESCE(a.custom_pay_amount_cents,r.default_pay_amount_cents),'effective_pay_frequency',COALESCE(a.pay_frequency,r.pay_frequency)) FROM user_store_assignments a JOIN users u ON u.id=a.user_id JOIN store_roles r ON r.id=a.role_id AND r.store_id=a.store_id WHERE a.store_id=$1 AND a.is_active ORDER BY u.username,a.id LIMIT $2 OFFSET $3",
           [s.store, p.limit, p.offset],
         ),
         total,
@@ -622,8 +638,7 @@ export function adminRoutes(r: Router, c: Context): void {
             'SELECT system_role FROM users WHERE id=$1 AND is_active FOR UPDATE',
             [input.user_id],
           );
-          if (role === 'ECONOMISTA' || (role !== 'NONE' && s.actor.system_role !== 'SUPER_ADMIN'))
-            throw forbidden();
+          if (role !== 'NONE') throw forbidden();
           if (
             await scalar<boolean>(
               tx,
@@ -645,6 +660,36 @@ export function adminRoutes(r: Router, c: Context): void {
             role_id: input.role_id,
           });
           return row;
+        },
+        s,
+        'tienda.gestionar_usuarios',
+      ),
+    );
+  });
+  r.delete(base + '/assignments/:assignment_id', sc, async (req, res) => {
+    const s = scope(req),
+      id = uuid.parse(req.params.assignment_id);
+    res.json(
+      await write(
+        c.pool,
+        s.actor,
+        async (tx) => {
+          const assignment = await one(
+            tx,
+            'SELECT user_id,is_active FROM user_store_assignments WHERE store_id=$1 AND id=$2 FOR UPDATE',
+            [s.store, id],
+          );
+          await manageable(tx, s, assignment.user_id);
+          if (assignment.is_active) {
+            await tx.query('UPDATE user_store_assignments SET is_active=false WHERE id=$1 AND store_id=$2', [
+              id,
+              s.store,
+            ]);
+            await audit(tx, s.actor.id, s.store, 'assignments.remove', 'user_store_assignments', id, {
+              user_id: assignment.user_id,
+            });
+          }
+          return { id, is_active: false };
         },
         s,
         'tienda.gestionar_usuarios',
@@ -674,7 +719,13 @@ export function adminRoutes(r: Router, c: Context): void {
             [id, s.store],
           );
           await manageable(tx, s, old.user_id);
-          await grantable(tx, s, input.role_id ?? old.role_id);
+          if (input.is_active !== false || input.role_id) {
+            const role = await scalar(tx, 'SELECT system_role FROM users WHERE id=$1 AND is_active', [
+              old.user_id,
+            ]);
+            if (role !== 'NONE') throw forbidden();
+            await grantable(tx, s, input.role_id ?? old.role_id);
+          }
           const row = await patchRow(
             tx,
             'user_store_assignments',

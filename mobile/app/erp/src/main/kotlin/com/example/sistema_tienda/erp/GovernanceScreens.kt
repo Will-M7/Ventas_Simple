@@ -29,7 +29,7 @@ internal fun UnassignedScreen(api: ErpClient, platform: PlatformUi? = null) {
             Text("Usuario no asignado", style = MaterialTheme.typography.headlineMedium)
             Text("Tu cuenta aún no tiene una sucursal asignada. Solicita al administrador que te asigne a una tienda.")
             if (platform != null) OutlinedButton(onClick = { profile = true }) { Text("Mi perfil") }
-            Button(onClick = { api.logout() }) { Text("Cerrar sesión") }
+            OutlinedButton(onClick = { api.logout() }) { Text("Cerrar sesión") }
         }
     }
 }
@@ -60,7 +60,7 @@ internal fun ElevationDialog(api: ErpClient, platform: PlatformUi) {
             finally { busy = false }
         }
     }
-    AlertDialog(
+    StoreDialog(
         onDismissRequest = { if (!busy) api.elevation.finish(false) },
         title = { Text("Confirma tu identidad") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -68,7 +68,7 @@ internal fun ElevationDialog(api: ErpClient, platform: PlatformUi) {
             OutlinedTextField(password, { password = it }, label = { Text("Contraseña") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true)
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         } },
-        confirmButton = { Button(enabled = !busy && password.isNotBlank(), onClick = {
+        confirmButton = { StoreButton(enabled = !busy && password.isNotBlank(), onClick = {
             scope.launch {
                 busy = true
                 try { api.verifyElevation(password); password = ""; api.elevation.finish(true) }
@@ -95,14 +95,14 @@ internal fun BiometricPreference(api: ErpClient, vault: BiometricCredentials) {
     }
     Text("La confirmación habilita las acciones durante cinco minutos.", style = MaterialTheme.typography.bodySmall)
     if (!vault.available()) Text("Configura una huella digital en los ajustes del dispositivo")
-    if (enroll) AlertDialog(
+    if (enroll) StoreDialog(
         onDismissRequest = { if (!busy) enroll = false },
         title = { Text("Activar confirmación con huella") },
         text = { Column { Text("Confirma tu contraseña y registra la protección con tu huella.")
             OutlinedTextField(password, { password = it }, label = { Text("Contraseña") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
             Text(error, color = MaterialTheme.colorScheme.error)
         } },
-        confirmButton = { Button(enabled = !busy && password.isNotBlank(), onClick = { scope.launch {
+        confirmButton = { StoreButton(enabled = !busy && password.isNotBlank(), onClick = { scope.launch {
             busy = true
             try { api.verifyElevation(password); vault.save(password); password = ""; enabled = true; enroll = false }
             catch (e: CancellationException) { throw e }

@@ -191,11 +191,6 @@ internal fun auditEventSummary(row: JsonObject): String {
     return title + store + key?.let { " · $it" }.orEmpty()
 }
 
-internal fun localBusinessTime(value: String): String = runCatching {
-    java.time.OffsetDateTime.parse(value).atZoneSameInstant(java.time.ZoneId.of("America/Lima"))
-        .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
-}.getOrDefault("Fecha no disponible")
-
 internal fun auditActionLabel(value: String): String = when (value) {
     "global_roles.create" -> "Creación de rol global"
     "global_roles.update" -> "Edición de rol global"

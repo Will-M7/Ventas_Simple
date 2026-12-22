@@ -519,9 +519,21 @@ test('upgrades populated 0005 and 0006 history, preserving root credentials, sto
       VALUES($1,$2,$3,'COMPRA_MERCADERIA','MERCADERIA','Compra anterior',102,$4,'application/pdf',$5,$6)`,
     [randomUUID(), store, randomUUID(), receipt, founder.id, JSON.stringify(items)],
   );
+  await pool.query("UPDATE products SET brand=' Andina ' WHERE sku='EXISTING'");
+  await pool.query("INSERT INTO products(id,sku,name,brand) VALUES($1,'LEGACY2','Otro','ANDINA')", [
+    randomUUID(),
+  ]);
   await migrate(pool);
   await migrate(pool);
-  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
+  assert.equal(await scalar(pool, 'SELECT count(*) FROM brands'), 1);
+  assert.equal(
+    await scalar(
+      pool,
+      "SELECT count(*) FROM products p JOIN brands b ON b.id=p.brand_id WHERE lower(b.name)='andina'",
+    ),
+    2,
+  );
+  assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 10);
   assert.deepEqual(await one(pool, 'SELECT id,password_hash,is_root_admin FROM users'), founder);
   assert.deepEqual(
     (await scalar<string[]>(pool, 'SELECT screens FROM store_roles WHERE id=$1', [role])).sort(),

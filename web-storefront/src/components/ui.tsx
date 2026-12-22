@@ -1,23 +1,31 @@
 "use client";
+import Image from "next/image";
+import { AnimatedNumber, useHeader } from "./motion";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { selectedStore } from "@/lib/storage";
-import { ShoppingBag, MapPin, Package, Clock, Check, Copy } from "lucide-react";
+import { MapPin, Package, Clock, Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatPEN, type Order, type Store } from "@/lib/domain";
 export function Brand() {
   return (
-    <Link href="/" className="brand" aria-label="Cerca, elegir sucursal">
+    <Link href="/" className="brand" aria-label="Mayis, elegir sucursal">
       <span className="brand-icon">
-        <ShoppingBag size={22} />
+        <Image
+          src="/images/brand/Mayis_Logo.jpeg"
+          width={96}
+          height={96}
+          alt=""
+          unoptimized
+        />
       </span>
-      cerca<span className="brand-dot">.</span>
+      mayis
     </Link>
   );
 }
 export function Header() {
   return (
-    <header className="site-header">
+    <header ref={useHeader()} className="site-header">
       <div className="container flex items-center justify-between gap-4">
         <Brand />
         <Link href="/seguimiento" className="text-link">
@@ -86,10 +94,24 @@ export function Notice({
     </div>
   );
 }
-export function Loading() {
+export function Loading({
+  layout = "panel",
+}: {
+  layout?: "panel" | "store" | "product";
+}) {
   return (
-    <div className="loading" role="status">
-      <span className="spinner" /> Estamos preparando tu tienda…
+    <div className={`loading ${layout}-grid`} role="status">
+      <span className="sr-only">Estamos preparando tu tienda…</span>
+      {Array.from(
+        { length: layout === "product" ? 4 : layout === "store" ? 3 : 1 },
+        (_, index) => (
+          <div className="skeleton" key={index} aria-hidden>
+            <i />
+            <i />
+            <i />
+          </div>
+        ),
+      )}
     </div>
   );
 }
@@ -105,23 +127,6 @@ export function Empty({
       <Package size={40} />
       <h2>{title}</h2>
       {children}
-    </div>
-  );
-}
-export function BagArt() {
-  return (
-    <div className="bag-scene" aria-hidden="true">
-      <span className="art-circle" />
-      <div className="art-leaf leaf-one" />
-      <div className="art-leaf leaf-two" />
-      <div className="art-bottle" />
-      <div className="art-box" />
-      <div className="art-bag">
-        <ShoppingBag size={68} strokeWidth={1} />
-        <span>cerca.</span>
-      </div>
-      <span className="art-spark spark-one">✦</span>
-      <span className="art-spark spark-two">✦</span>
     </div>
   );
 }
@@ -179,7 +184,9 @@ export function OrderSummary({ order }: { order: Order }) {
       ))}
       <div className="summary-total">
         <span>Total</span>
-        <strong>{formatPEN(order.total_cents)}</strong>
+        <strong>
+          <AnimatedNumber value={order.total_cents} money />
+        </strong>
       </div>
       <p className="muted flex gap-2">
         <MapPin size={17} />
@@ -222,7 +229,11 @@ export function CopyCode({ code }: { code: string }) {
             }
           }}
         >
-          {message === "¡Copiado!" ? <Check size={19} /> : <Copy size={19} />}
+          {message === "¡Copiado!" ? (
+            <Check className="done" size={19} />
+          ) : (
+            <Copy size={19} />
+          )}
           {message === "¡Copiado!" ? "¡Copiado!" : "Copiar código"}
         </button>
       </div>

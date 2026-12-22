@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -44,23 +45,40 @@ fun StoreApp() {
                 view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             },
             image = { product ->
-                AsyncImage(
-                    model =
-                        ImageRequest.Builder(context)
-                            .data(container.api.imageUrl(product.id))
-                            .memoryCachePolicy(CachePolicy.DISABLED)
-                            .diskCachePolicy(CachePolicy.DISABLED)
-                            .build(),
-                    imageLoader = container.images,
-                    contentDescription = product.name,
-                    modifier = Modifier.size(72.dp),
-                )
+                key(container.api.host, product.id, product.image_path) {
+                    AsyncImage(
+                        model =
+                            ImageRequest.Builder(context)
+                                .data(container.api.imageUrl(product.id))
+                                .memoryCachePolicy(CachePolicy.DISABLED)
+                                .diskCachePolicy(CachePolicy.DISABLED)
+                                .build(),
+                        imageLoader = container.images,
+                        contentDescription = product.name,
+                        modifier = Modifier.size(72.dp),
+                    )
+                }
             },
             imagePicker = { selected -> AndroidAttachmentPicker(false, selected) },
             receiptPicker = { selected -> AndroidAttachmentPicker(true, selected) },
             photoCapture = { selected -> AndroidPhotoCapture(selected) },
             productPhotoPicker = { selected -> AndroidProductPhotoPicker(selected) },
             continuousCamera = { notice, failed, code, stop -> AndroidContinuousCamera(notice, failed, code, stop) },
+            productScanner = { code, close, generate ->
+                androidx.compose.ui.window.Dialog(onDismissRequest = close,
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                    BarcodeScanner(onCode = code, onClose = close, onManualCode = code, bottomContent = {
+                        if (generate != null) Button(onClick = generate) { Text("Generar código automático") }
+                    })
+                }
+            },
+            downloadLabel = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                { bytes, name -> saveBarcodeToPictures(context, bytes, name) }
+            } else null,
+            decodeLogo = { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() },
+            cameraSupported = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY),
+            scannerDevices = ::androidScanners,
+            saveInventory = rememberInventorySaver(context),
             hasPhysicalScanner = ::attachedPhysicalScanner,
             labelPng = ::androidBarcodePng,
             saveLabel = rememberAndroidLabelSaver(context),

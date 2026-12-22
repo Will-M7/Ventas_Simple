@@ -21,6 +21,10 @@ fun DesktopApp() {
         api,
         PlatformUi(
             isDesktop = true,
+            reduceMotion = desktopReducedMotion(),
+            decodeLogo = { org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap() },
+            saveInventory = ::saveDesktopInventory,
+            scannerDevices = ::desktopScanners,
             googleSignIn = remember { DesktopGoogleSignIn() },
             receiptOutput = remember { DesktopReceiptOutput() },
             scanFeedback = { runCatching { java.awt.Toolkit.getDefaultToolkit().beep() } },
@@ -63,7 +67,7 @@ fun DesktopApp() {
                     Text("Ingresar código")
                 }
                 if (entry)
-                    AlertDialog(
+                    StoreDialog(
                         onDismissRequest = { entry = false; modalChanged(false) },
                         title = { Text("Código del lector") },
                         text = {
@@ -75,7 +79,7 @@ fun DesktopApp() {
                             )
                         },
                         confirmButton = {
-                            Button(
+                            StoreButton(
                                 enabled = code.isNotBlank(),
                                 onClick = {
                                     onCode(code.trim())

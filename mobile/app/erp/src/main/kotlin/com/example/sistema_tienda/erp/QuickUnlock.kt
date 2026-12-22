@@ -36,24 +36,24 @@ internal fun QuickUnlockScreen(api: ErpClient, session: Session, platform: Platf
         } finally { busy = false }
     }
     LaunchedEffect(Unit) { if (biometric) unlock(true) }
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().enter(screen = true).padding(24.dp), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text("Sistematienda", style = MaterialTheme.typography.titleMedium)
+            BrandHeading("Mayis")
             Text("Hola, ${session.login.user.full_name}", style = MaterialTheme.typography.headlineMedium)
             Text("Desbloqueo rápido", style = MaterialTheme.typography.titleLarge)
             if (biometric) {
-                Button(enabled = !busy, onClick = { scope.launch { unlock(true) } }, modifier = Modifier.fillMaxWidth()) { Text("Ingresar con huella") }
+                StoreButton(enabled = !busy, onClick = { scope.launch { unlock(true) } }, modifier = Modifier.fillMaxWidth()) { Text("Ingresar con huella") }
                 TextButton(enabled = !busy, onClick = { usePassword = true }) { Text("Usar contraseña") }
             }
             if (usePassword) {
                 OutlinedTextField(password, { password = it }, enabled = !busy, label = { Text("Contraseña") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Button(enabled = !busy && password.isNotBlank(), onClick = { scope.launch { unlock(false) } }, modifier = Modifier.fillMaxWidth()) {
+                StoreButton(enabled = !busy && password.isNotBlank(), onClick = { scope.launch { unlock(false) } }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (busy) "Verificando…" else "Ingresar")
                 }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) LoadingRows(compact = true)
             if (message.isNotBlank()) InlineMessage(message, true)
             TextButton(enabled = !busy, onClick = { api.logout() }) { Text("Cerrar sesión / Cambiar cuenta") }
         }

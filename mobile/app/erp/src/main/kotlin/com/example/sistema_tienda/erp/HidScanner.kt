@@ -25,7 +25,7 @@ class HidScannerAccumulator(
     }
     fun input(codePoint: Int, atMillis: Long, repeated: Boolean = false): String? {
         if (repeated) return null
-        if (codePoint == 10 || codePoint == 13) return finish(atMillis)
+        if (codePoint == 9 || codePoint == 10 || codePoint == 13) return finish(atMillis)
         if (!Character.isValidCodePoint(codePoint) || Character.isISOControl(codePoint)) { reset(); return null }
         if (characters > 0 && (atMillis < lastAt || atMillis - lastAt > maxGapMillis)) reset()
         if (characters == 0) firstAt = atMillis
@@ -52,17 +52,4 @@ fun addScannedProduct(draft: SaleDraft, product: Product): SaleDraft {
     return fresh.add(product)
 }
 
-suspend fun ErpClient.findScannedProduct(code: String): Product {
-    require(code.isNotBlank() && code.length <= 64) { "Código no encontrado en esta sucursal" }
-    val escaped = code.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    var offset = 0
-    val matches = mutableListOf<Product>()
-    do {
-        val (page, total) = products(escaped, offset)
-        matches += page.filter { it.barcode == code || it.sku == code }
-        offset += page.size
-        if (page.isEmpty() || offset >= total) break
-        check(offset <= 999970) { "No se pudo completar la búsqueda. Revisa el código del producto" }
-    } while (true)
-    return exactScannedProduct(matches, code)
-}
+suspend fun ErpClient.findScannedProduct(code: String): Product = lookupProductCode(code, forSale = true)

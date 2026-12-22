@@ -163,7 +163,7 @@ class ApiV2Test {
     }
 
     @Test
-    fun current401ClearsSessionButDoesNotRemovePersistedDrafts() = runBlocking {
+    fun current401ClearsSessionAndTemporarySale() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(response(login()))
             server.enqueue(
@@ -179,7 +179,87 @@ class ApiV2Test {
             assertEquals(401, error.status)
             assertEquals("revocado", error.message)
             assertNull(api.session.value)
-            assertNotNull(local.read(scope.key()))
+            assertNull(local.read(scope.key()))
+        }
+    }
+
+    @Test
+    fun switchingBranchesChangingUserAndLoggingOutDiscardPendingPosState() = runBlocking {
+        MockWebServer().use { server ->
+            val local = MemoryLocal()
+            val api = ErpClient(local)
+            api.saveHost(server.url("/").toString())
+            val product = Product(java.util.UUID.randomUUID().toString(), "CAFE", "Café",
+                is_configured = true, sale_price_cents = 250L, stock = 4)
+            fun startSale(): DraftScope {
+                val scope = api.scope()
+                val vm = SaleViewModel(api.drafts, scope)
+                assertEquals(SaleDraft(), vm.draft)
+                vm.update(vm.draft.add(product))
+                vm.begin(PaymentMethod.TARJETA, null, null)
+                assertNotNull(api.drafts.load(scope).pending)
+                return scope
+            }
+            server.enqueue(response(login(count = 2)))
+            api.login("test", "password")
+            api.selectStore(storeId)
+            val branch = startSale()
+            api.selectStore(otherStore)
+            assertNull(local.read(branch.key()))
+            val user = startSale()
+            server.enqueue(response(login("other").replace(userId, java.util.UUID.randomUUID().toString())))
+            api.login("other", "password")
+            assertNull(local.read(user.key()))
+            val last = startSale()
+            api.logout()
+            assertNull(local.read(last.key()))
+            assertNull(ErpClient(local).session.value)
+        }
+    }
+
+    @Test
+    fun scanLooksUpTheMasterWhileOnlyPurchasesCanGenerateAfterSetup() = runBlocking {
+        MockWebServer().use { server ->
+            val api = ErpClient(MemoryLocal())
+            api.saveHost(server.url("/").toString())
+            server.enqueue(response(login()))
+            api.login("test", "password")
+            server.takeRequest()
+            val base = "/api/v2/stores/$storeId"
+            server.enqueue(response("""{"within_initial_setup":true,"product":{"id":"$userId",
+                "name":"Café","sku":"ABC","barcode":"ABC","category_id":"$otherStore",
+                "description":"Grano","image_path":"actual.jpg","is_configured":false}}"""))
+            val known = api.lookupBarcode(" ABC ")
+            assertEquals("$base/products/lookup?barcode=ABC", server.takeRequest().path)
+            assertTrue(known.withinSetup && known.readOnlyBarcode && !known.linked)
+            assertEquals("Grano", known.master!!.string("description"))
+            val existing = addPurchaseScan(emptyList(), known).single()
+            assertEquals("Café", existing.name)
+            assertEquals(otherStore, existing.categoryId)
+            assertEquals("actual.jpg", existing.master?.image_path)
+            server.enqueue(response("""{"error":{"code":"initial_setup_ended","message":"$SETUP_ENDED"}}""", 403))
+            val error = runCatching { api.nextBarcode(purchase = false) }.exceptionOrNull() as ApiError
+            assertEquals(403, error.status)
+            assertEquals("$base/products/next-barcode", server.takeRequest().path)
+            server.enqueue(response("""{"barcode":"5901234123457"}"""))
+            val barcode = api.nextBarcode(purchase = true)
+            assertEquals("$base/expenses/next-barcode", server.takeRequest().path)
+            server.enqueue(response("""{"within_initial_setup":false,"product":null}"""))
+            val fresh = api.lookupBarcode(barcode)
+            assertFalse(fresh.withinSetup || fresh.readOnlyBarcode || fresh.linked)
+            val newLine = addPurchaseScan(addPurchaseScan(emptyList(), fresh), fresh).single()
+            val cart = listOf(existing.copy(cost = "1.50", sale = "2.10"),
+                newLine.copy(name = "Té", cost = "1.00", sale = "1.99", photo = "YWJj", categoryId = otherStore))
+            val purchase = expensePayload("COMPRA_MERCADERIA", "", "", "", "ADMINISTRACION", cart)
+            val items = purchase.getAsJsonArray("items")
+            assertEquals(350L, purchase.long("total_cents"))
+            assertEquals(userId, items[0].asJsonObject.string("product_id"))
+            assertEquals(210L, items[0].asJsonObject.long("sale_price_cents"))
+            assertEquals(199L, items[1].asJsonObject.long("sale_price_cents"))
+            val master = items[1].asJsonObject.getAsJsonObject("product")
+            assertEquals(barcode, master.string("barcode"))
+            assertEquals("YWJj", master.string("image_base64"))
+            assertEquals(otherStore, master.string("category_id"))
         }
     }
 

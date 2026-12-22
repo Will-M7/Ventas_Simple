@@ -238,10 +238,10 @@ async function fixture(t: TestContext) {
 test('migrations adopt verified SQLx history, repeat safely, reject checksum changes, and preserve triggers', async (t) => {
   const f = await fixture(t);
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 10);
   await f.pool.query('DELETE FROM erp_ts_migrations');
   await migrate(f.pool);
-  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
+  assert.equal(await scalar(f.pool, 'SELECT count(*) FROM erp_ts_migrations'), 10);
   await f.pool.query("UPDATE erp_ts_migrations SET checksum=repeat('0',64) WHERE version=1");
   await assert.rejects(migrate(f.pool), /Checksum/);
   const constraints = await rows(

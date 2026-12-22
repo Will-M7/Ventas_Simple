@@ -35,3 +35,5 @@ compose.desktop {
 }
 
 kotlin.sourceSets.getByName("main").kotlin.srcDir("../erp/src/main/kotlin")
+
+sourceSets.named("main") { resources.srcDir(rootProject.file("../web-storefront/public/images/brand")) }

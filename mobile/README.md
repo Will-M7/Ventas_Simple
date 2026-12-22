@@ -30,7 +30,7 @@ Las pantallas y acciones dependen de `PermissionChecker`, las pantallas globales
 
 - **POS y ventas:** catálogo buscable y paginado, código exacto por escáner, carrito persistido, EFECTIVO/YAPE_PLIN/TARJETA/TRANSFERENCIA/MIXTO. Efectivo y mixto requieren la caja propia abierta; la tarjeta de inicio de turno permite abrirla sin salir de POS. El componente mixto se valida entre cero y el total. El vuelto se calcula en centavos y no se envía como precio al backend. Ventas admite fechas y anulación autorizada.
 - **Cajas:** apertura, cajas activas propias y las visibles por historial, gastos, cierre con efectivo declarado y resultado del arqueo. El esperado/diferencia definitivos son los devueltos al cerrar; el valor almacenado de una caja abierta no sustituye ese cálculo. Solo el dueño o el superadministrador ve las acciones sobre una caja ajena.
-- **Catálogo:** productos configurados/no configurados, alta/edición global, categoría, actividad, precio/stock mínimo/visibilidad web locales. El modal completo guarda producto, precios y stock inicial; después carga la foto opcional JPEG/PNG/WebP de hasta 5 MiB, conservando la operación para reintentar. Editar precio no modifica existencias ni costo.
+- **Catálogo** muestra los productos vinculados a la sucursal. El escáner consulta la identidad compartida y permite registrar inventario de apertura durante los primeros siete días. El stock, el precio de venta, el costo, el mínimo y la visibilidad web pertenecen a cada sucursal. La foto es global.
 - **Inventario:** compra con varias líneas y costo unitario exacto, ajustes con motivo, Kardex paginado con fechas/producto/movimiento. Compras y ajustes conservan su UUID de operación para reintentar.
 - **Pedidos web:** estado, búsqueda y paginación, expiración de vencidos, cancelación pendiente y avance a listo/entregado. La confirmación manual exige permiso de vender, referencia externa y medio digital, y conserva `operation_id`. Un pedido pagado se cancela anulando su venta vinculada, no cambiando arbitrariamente el estado.
 - **Administración:** alta/edición de sucursales, primer economista por superadministrador (el backend valida la excepción), usuarios/estado/reset, asignaciones con overrides anulables y roles con casillas para ocho pantallas del sistema. Un administrador local solo puede marcar permisos que posee. Retirar un rol respeta la eliminación/desactivación decidida por la API.
@@ -121,14 +121,7 @@ La validación física del sensor requiere un teléfono Android con huella regis
 
 ### Bloque 2: lectores físicos y comprobantes
 
-En **Vender**, la pistola USB/OTG, Bluetooth HID o caja escáner puede enviar el
-código y Enter sin enfocar un campo. Se reconocen ráfagas con pausas de hasta
-60 ms y promedio máximo de 35 ms entre caracteres; el buscador también permite
-escribir un código y pulsar Enter. Los lectores deben estar configurados como
-teclado y enviar Enter al finalizar. La lectura añade una unidad por coincidencia
-exacta de código de barras o SKU, únicamente si está configurada en esa sucursal y
-hay existencias considerando el carrito. Los avisos y el sonido no bloquean la
-siguiente lectura. Android mantiene **Escanear con cámara** como alternativa.
+En **Ventas (POS)** el selector junto al título permite probar el lector USB o Bluetooth en modo teclado. El dispositivo debe enviar Enter o Tab tras el código. Se reconocen ráfagas con pausas de hasta 60 ms y un promedio máximo de 35 ms entre caracteres. Si pasas a una entrada manual, vuelve a tocar la zona del lector para recuperar el foco. Cada lectura busca una coincidencia exacta de código de barras, código interno o SKU y comprueba el stock local, incluidas las unidades del carrito.
 
 Al cobrar, se archiva el detalle confirmado por el servidor antes de limpiar el
 borrador. Si falla el guardado local, se conserva la operación pendiente para
@@ -168,11 +161,12 @@ la impresora que se usarán en caja.
 
 Usuario y contraseña siguen siendo el acceso principal. Creación, cambio, restablecimiento y recuperación exigen al menos ocho caracteres y hasta 1024 bytes UTF-8. El perfil consulta `/auth/me` sin extender el vencimiento persistido de la sesión. Vincular o desvincular Google cierra la sesión revocada y explica que hay que ingresar nuevamente.
 
-Configura el mismo **cliente web de Google** que acepta el servidor:
+El Administrador General con acceso a Usuarios puede activar Google en **Perfil → Ajustes del sistema · Google** tras confirmar su contraseña. Android y Desktop consultan `auth/google/config` antes de iniciar sesión, recuperar el acceso o vincular una cuenta. El servidor usa `GOOGLE_CLIENT_ID` como valor inicial. Los ajustes guardados tienen prioridad.
 
-- Android: `GOOGLE_CLIENT_ID` al compilar, o `-PgoogleClientId=...`. Se incluye como `BuildConfig.GOOGLE_CLIENT_ID`. Registra también la aplicación Android y la firma correspondiente en el proyecto de Google. Se usa Credential Manager con selección explícita de cuenta.
-- Desktop: variable de entorno `GOOGLE_CLIENT_ID` al ejecutar (o propiedad JVM `google.clientId`). Registra `http://localhost:8765` como origen JavaScript autorizado del cliente web. El navegador del sistema muestra el botón oficial y devuelve el ID token a un receptor temporal ligado a `127.0.0.1:8765`, ruta aleatoria, origen y nonce. No se incluye un secreto de cliente ni se guarda el token de identidad. Cancelar o vencer el plazo cierra el receptor.
-- Servidor: debe tener su `GOOGLE_CLIENT_ID` configurado previamente. Esta implementación no modifica el backend. Si el cliente o servidor no están habilitados, la interfaz explica cómo solicitar la activación sin mostrar claves ni etiquetas de configuración.
+- En Android, registra el paquete `com.example.sistema_tienda` y el SHA-1 del certificado de firma en el mismo proyecto que el cliente web. Si Google incluye un identificador Android distinto en `azp`, configura ese cliente en el perfil o con `GOOGLE_ANDROID_CLIENT_ID`.
+- En Desktop, registra `http://localhost:8765` como origen JavaScript autorizado del cliente web. El navegador del sistema devuelve el ID token a un receptor temporal en `127.0.0.1:8765` con ruta aleatoria y comprobaciones de origen y nonce.
+
+Las APK de desarrollo usan `keystore/shared-debug.keystore`. El alias es `androiddebugkey`. Esta clave se destina exclusivamente a depuración. Cada equipo debe contar con el mismo archivo para conservar la identidad de firma. Android solo admite la actualización directa de una instalación que tenga una firma compatible.
 
 El servidor valida el ID token y vinculación previa; la aplicación no crea cuentas por correo ni acepta tokens como sesiones locales. Los endpoints usados son `auth/google/login`, `auth/google/recover-password`, `auth/google/link` y `users/{id}/google-link`. Las pruebas de Desktop comprueban el receptor local sin contactar cuentas Google reales; completar el consentimiento requiere las credenciales del despliegue.
 
@@ -201,13 +195,19 @@ Al restaurar una sesión SUPER_ADMIN vigente aparece **Desbloqueo rápido**, con
 
 Usuarios tiene dos botones de igual ancho/altura: **Usuarios** y **Administradores**. La primera vista filtra únicamente colaboradores por sucursal/estado y crea cuentas NONE junto con su asignación a una sucursal y rol. La segunda lista SUPER_ADMIN, incluido el conectado, crea administradores y contiene el acceso a Roles Globales. Una tarjeta compacta muestra identidad, rol/sucursal, estado y un solo **Ver más**. La ficha y sus acciones se abren en modales. Se mantienen el mínimo de ocho caracteres y la protección de la cuenta raíz.
 
-**Inventario y Catálogo** reúne consulta, alta, edición, marca, categoría, foto, precio/visibilidad web y ajustes de stock. Sucursales → Productos utiliza el mismo formulario. El nombre se convierte a mayúsculas, el código de barras es obligatorio (3–64 caracteres) y la descripción conserva su formato. La categoría puede seleccionarse o crearse al guardar. El formulario nuevo solicita costo, precio, stock inicial y mínimo; envía `POST stores/{id}/products/full` con operación durable. Los ajustes usan `/inventory/adjust` y la configuración local usa PATCH. La foto opcional se valida hasta 5 242 880 bytes y se carga después de confirmar el producto; un fallo de imagen conserva el registro idempotente para reintentar sin sumar stock otra vez. No abandones un alta pendiente creando otra referencia: primero comprueba el catálogo.
+En **Inventario y Catálogo** y en **Sucursales → Productos y Stock**, pulsa **Nuevo producto** para escanear o ingresar un código. Si ya existe, se muestra la ficha maestra con el código bloqueado. Durante las primeras 168 horas desde la creación de la sucursal, incluida la hora límite, **Código y producto** abre el mismo formulario con un EAN-13. Puedes regenerar el código o elegir EAN-8. En Gastos esta opción sigue disponible después del plazo. La entrada queda registrada al confirmar la compra.
+
+**Categorías y Marcas** permite gestionar nombres, logos y vínculos. Los cambios de nombre, alias, categoría, marca, descripción y foto se comparten entre las sucursales vinculadas. Las etiquetas de **Ver más** muestran el precio de venta local. **Exportar** aplica la búsqueda actual y permite filtrar el estado de stock al descargar Excel o PDF. Android 10 y posteriores guardan en Descargas/SistemaTienda. En versiones anteriores se abre el selector del sistema. Desktop usa Descargas o Downloads.
+
+En **Sucursales → Usuarios de la sucursal → Crear usuario**, la sucursal queda fija y hay que elegir un rol local. **Quitar de esta sucursal** conserva la cuenta.
+
+Después de ese plazo registra las entradas con **Gastos → Gastos en productos**. Puedes escanear o generar un código y completar el producto, la cantidad, el costo y el precio de venta antes de confirmar la compra. El ajuste manual de conteo o merma exige un motivo. En **Usuarios** puedes asignar y quitar colaboradores. Quitar el vínculo conserva la cuenta y eliminarla mantiene el historial.
 
 **Gastos** sustituye Compras, con líneas de mercadería o categoría/descripción/monto de gasto operativo, origen Caja chica o Administración y comprobante obligatorio. Android ofrece **Tomar foto**, galería y PDF; Desktop ofrece archivos de imagen/PDF. Las imágenes admitidas son JPG, PNG y WebP, con el mismo límite de 5 242 880 bytes. Se comprueban tamaño, MIME y firma; el backend realiza la validación final. La solicitud y los bytes/MIME del comprobante se guardan juntos, aislados por servidor/usuario/sucursal. Los reintentos conservan la referencia y el archivo. El historial permite fechas y abre comprobantes mediante descarga autenticada y un archivo privado de la plataforma; nunca transmite el JWT a una URL externa.
 
 En roles, se emiten `inventario_catalogo` y `gastos`; se reconocen también `inventario`, `catalogo_precios` y `compras`. Kárdex mantiene su acceso de consulta. Los importes nuevos, incluido el costo multiplicado por cantidades y el vuelto, usan `Long` y operaciones comprobadas.
 
-POS tiene **Nueva venta**: limpia un borrador editable y activa la captura HID o la cámara de Android cuando no detecta teclado físico. Una venta de resultado incierto permanece protegida hasta confirmarla o conciliarla. El pago efectivo/mixto pide efectivo recibido y destaca el vuelto/faltante; en mixto calcula frente al componente en efectivo y muestra el resto digital. La tarjeta **Abre tu turno de caja para cobrar** permite iniciar el turno sin salir de POS si el rol tiene permiso de caja. Historial de Ventas es un destino separado y consume el filtro por vendedor del backend; mantiene detalle, reimpresión y PDF.
+En POS, **Nueva venta** limpia el borrador editable y abre directamente el método guardado en este dispositivo. Android usa la cámara por defecto si está disponible. Desktop abre el carrito con el lector HID enfocado. Una venta de resultado incierto permanece protegida hasta confirmarla o conciliarla. El pago efectivo/mixto pide efectivo recibido y destaca el vuelto/faltante; en mixto calcula frente al componente en efectivo y muestra el resto digital. La tarjeta **Abre tu turno de caja para cobrar** permite iniciar el turno sin salir de POS si el rol tiene permiso de caja. Historial de Ventas es un destino separado y consume el filtro por vendedor del backend; mantiene detalle, reimpresión y PDF.
 
 Verificación ejecutada con Java 21:
 

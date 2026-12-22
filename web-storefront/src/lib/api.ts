@@ -6,19 +6,42 @@ import {
   storeSchema,
   type OrderBody,
 } from "./domain";
-const configured =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:3001";
-const url = new URL(configured);
-if (
-  !["http:", "https:"].includes(url.protocol) ||
-  url.username ||
-  url.password ||
-  url.pathname !== "/" ||
-  url.search ||
-  url.hash
-)
-  throw new Error("La URL de API debe ser un origen HTTP válido.");
-export const API_BASE = url.origin;
+export function resolveApiOrigin(
+  configured?: string,
+  browserHostname?: string,
+  legacy?: string,
+) {
+  const explicit = configured?.trim();
+  const url = new URL(explicit || legacy?.trim() || "http://127.0.0.1:3001");
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("La URL de API debe ser un origen HTTP válido.");
+  // The LAN startup script writes a private IPv4 address into the legacy
+  // variable. A build may outlive that DHCP lease or move to another network.
+  const generatedLanOrigin =
+    !explicit &&
+    url.protocol === "http:" &&
+    url.port === "3001" &&
+    /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(url.hostname) &&
+    /^\d+(?:\.\d+){3}$/.test(url.hostname);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (browserHostname && (loopback || generatedLanOrigin))
+    return new URL(`http://${browserHostname}:3001`).origin;
+  return url.origin;
+}
+
+export const API_BASE = resolveApiOrigin(
+  process.env.NEXT_PUBLIC_API_URL,
+  typeof window === "undefined" ? undefined : window.location.hostname,
+  process.env.NEXT_PUBLIC_API_BASE_URL,
+);
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -65,7 +88,26 @@ async function request<T>(
   return parsed.data;
 }
 const segment = (v: string) => encodeURIComponent(v);
+export function productImageUrl(
+  id: string,
+  version?: string | null,
+  origin = API_BASE,
+) {
+  const endpoint = `${origin}/api/public/v1/products/${segment(id)}/image`;
+  return version ? `${endpoint}?v=${segment(version)}` : endpoint;
+}
+
+export function brandLogoUrl(path?: string | null, origin = API_BASE) {
+  if (
+    !path ||
+    !/^\/uploads\/(?:brands|products)\/[a-f0-9-]{36}\.png$/i.test(path)
+  )
+    return null;
+  return origin.replace(/\/$/, "") + path;
+}
+
 export const api = {
+  logo: brandLogoUrl,
   stores: (signal?: AbortSignal) =>
     request(
       "stores",
@@ -109,6 +151,5 @@ export const api = {
       `orders/${segment(code)}?${new URLSearchParams({ phone })}`,
       orderSchema,
     ),
-  image: (id: string) =>
-    `${API_BASE}/api/public/v1/products/${segment(id)}/image`,
+  image: productImageUrl,
 };

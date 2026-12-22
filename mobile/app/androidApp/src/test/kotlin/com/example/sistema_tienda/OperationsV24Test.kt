@@ -217,4 +217,70 @@ class OperationsV24Test {
         assertTrue(receipt.items.isEmpty())
         assertTrue(parseSalesPage(json("""{"items":null,"total":0}""")).first.isEmpty())
     }
+
+    @Test fun aliasesAreNormalizedForNewPurchaseLines() {
+        val aliases = listOf(" Café ", " ", "tinto", " TINTO ", "arábica")
+        val normalized = normalizedAliases(aliases, "CAFÉ")
+        assertEquals(listOf("TINTO", "ARÁBICA"), normalized)
+        val line = ExpenseLineInput("new:123", "2", "2.10", "CAFÉ", "3.40", "123", aliases = aliases)
+        assertEquals(normalized, line.item().getAsJsonObject("product").stringRows("search_aliases"))
+    }
+
+    @Test fun generatedProductHonorsSetupAndEanLengths() = runBlocking {
+        assertFalse(canGenerate(false, false))
+        assertFalse(canGenerate(false, null))
+        assertTrue(canGenerate(true, false))
+        assertTrue(canGenerate(false, true))
+        MockWebServer().use { server ->
+            val api = login(server, MemoryLocal())
+            server.enqueue(response("""{"barcode":"5901234123457"}"""))
+            val draft = ProductLookup(api.nextBarcode(false), null, true, generated = true)
+            assertTrue(draft.generated && !draft.linked && validEan(draft.barcode))
+            assertTrue(server.takeRequest().path!!.endsWith("/products/next-barcode"))
+            server.enqueue(response("""{"barcode":"96385074"}"""))
+            assertEquals("96385074", api.nextBarcode(true, 8))
+            assertTrue(server.takeRequest().path!!.endsWith("/expenses/next-barcode?digits=8"))
+            assertFalse(validEan("96385070"))
+        }
+    }
+
+    @Test fun hidAcceptsFastBurstsWithTabAndEnterOnly() {
+        val reader = HidScannerAccumulator()
+        for (terminator in listOf(9, 13)) {
+            "900123".forEachIndexed { i, digit -> reader.input(digit.code, 10L * i) }
+            assertEquals("900123", reader.input(terminator, 65L))
+            "900123".forEachIndexed { i, digit -> reader.input(digit.code, 95L * i) }
+            assertNull(reader.input(terminator, 490L))
+        }
+    }
+
+    @Test fun scannerModeIsLocalAndCameraCannotBeEnabledOnDesktop() {
+        val local = MemoryLocal()
+        val android = ScannerPreference(local, true)
+        assertEquals(PosScanner.CAMERA, android.read())
+        android.save(PosScanner.HID)
+        assertEquals(PosScanner.HID, ScannerPreference(local, true).read())
+        android.save(PosScanner.CAMERA)
+        val desktop = ScannerPreference(local, false)
+        assertEquals(PosScanner.HID, desktop.read())
+        assertThrows(IllegalArgumentException::class.java) { desktop.save(PosScanner.CAMERA) }
+    }
+
+    @Test fun reportDownloadsAreAuthenticatedAndBoundToStore() = runBlocking {
+        MockWebServer().use { server ->
+            val api = login(server, MemoryLocal())
+            for ((extension, magic) in mapOf("xlsx" to "PK", "pdf" to "%PDF-")) {
+                server.enqueue(MockResponse().setBody(magic + "test"))
+                assertArrayEquals((magic + "test").toByteArray(), api.downloadInventory(extension, "café"))
+                val request = server.takeRequest()
+                assertEquals("Bearer local-test-token", request.getHeader("Authorization"))
+                assertEquals(storeId, request.getHeader("X-Store-Id"))
+                assertEquals("/api/v2/branches/$storeId/products/export", request.requestUrl!!.encodedPath)
+                assertEquals(extension, request.requestUrl!!.queryParameter("format"))
+                assertEquals("café", request.requestUrl!!.queryParameter("q"))
+            }
+            server.enqueue(MockResponse().setBody("<html>"))
+            assertTrue(runCatching { api.downloadInventory("pdf", "") }.isFailure)
+        }
+    }
 }

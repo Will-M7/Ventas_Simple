@@ -14,11 +14,10 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun IndependentStoreScreen(api: ErpClient, id: String, platform: PlatformUi) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(STORE_SCREENS.firstOrNull { it.id == id }?.title.orEmpty(), style = MaterialTheme.typography.headlineSmall)
+        if (id != "pos") Text(STORE_SCREENS.firstOrNull { it.id == id }?.title.orEmpty(), style = MaterialTheme.typography.headlineSmall)
         when (id) {
             "pos" -> PosScreen(api, platform)
             "sales" -> SalesHistoryScreen(api, platform)
-            "barcodes" -> BarcodeLabelsScreen(api, platform)
             "web" -> WebOrdersScreen(api)
             "cash" -> CashScreen(api, platform)
             "inventory_catalog", "inventory", "products" -> ProductCatalogScreen(api, platform)
@@ -35,13 +34,12 @@ internal fun IndependentStoreScreen(api: ErpClient, id: String, platform: Platfo
 private fun PersonnelScreen(api: ErpClient, platform: PlatformUi) {
     var section by remember { mutableStateOf("staff") }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(section == "staff", { section = "staff" }, label = { Text("Colaboradores") })
-            FilterChip(section == "payments", { section = "payments" }, label = { Text("Pagos") })
-        }
-        key(section) {
-            if (section == "staff") ResourceScreen(api, Page("staff", "Personal", api.storePath("staff")), platform)
-            else ResourceScreen(api, Page("staffPayments", "Pagos", api.storePath("staff-payments"), dates = true), platform)
+        StoreTabs(listOf("staff" to "Colaboradores", "payments" to "Pagos"), section) { section = it }
+        Box(Modifier.weight(1f).enter(screen = true, key = section)) {
+            key(section) {
+                if (section == "staff") ResourceScreen(api, Page("staff", "Personal", api.storePath("staff")), platform)
+                else ResourceScreen(api, Page("staffPayments", "Pagos", api.storePath("staff-payments"), dates = true), platform)
+            }
         }
     }
 }
@@ -50,17 +48,15 @@ private fun PersonnelScreen(api: ErpClient, platform: PlatformUi) {
 internal fun GlobalFinanceWorkspace(api: ErpClient, platform: PlatformUi) {
     var section by remember { mutableStateOf("summary") }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("summary" to "Consolidado", "journal" to "Libro Diario", "periods" to "Cierres mensuales").forEach { (id, title) ->
-                FilterChip(section == id, { section = id }, label = { Text(title) })
-            }
-        }
-        key(section) {
-            when (section) {
-                "summary" -> FinanceScreen(api)
-                "journal" -> ResourceScreen(api, Page("journal", "Libro Diario", "accounting/journal", dates = true,
-                    filters = listOf(uuid("store_id", "Sucursal", true), choice("source_type", "Origen", listOf("VENTA","COMPRA","GASTO_CAJA","GASTO_OPERATIVO","PAGO_PERSONAL","AJUSTE_CONTABLE"), true))), platform)
-                else -> ResourceScreen(api, Page("periods", "Cierres mensuales", "accounting/periods", filters = listOf(uuid("store_id", "Sucursal", true))), platform)
+        StoreTabs(listOf("summary" to "Consolidado", "journal" to "Libro Diario", "periods" to "Cierres mensuales"), section) { section = it }
+        Box(Modifier.weight(1f).enter(screen = true, key = section)) {
+            key(section) {
+                when (section) {
+                    "summary" -> FinanceScreen(api)
+                    "journal" -> ResourceScreen(api, Page("journal", "Libro Diario", "accounting/journal", dates = true,
+                        filters = listOf(uuid("store_id", "Sucursal", true), choice("source_type", "Origen", listOf("VENTA","COMPRA","GASTO_CAJA","GASTO_OPERATIVO","PAGO_PERSONAL","AJUSTE_CONTABLE"), true))), platform)
+                    else -> ResourceScreen(api, Page("periods", "Cierres mensuales", "accounting/periods", filters = listOf(uuid("store_id", "Sucursal", true))), platform)
+                }
             }
         }
     }
@@ -90,14 +86,14 @@ internal fun StoreFinanceScreen(api: ErpClient, storeId: String) {
                 OutlinedTextField(to, { to = it }, label = { Text("Hasta · año-mes-día") }, modifier = Modifier.width(190.dp), singleLine = true)
                 OutlinedButton(enabled = !busy, onClick = { applied = mapOf("from" to from,"to" to to); refresh++ }) { Text("Consultar") }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) LoadingRows(compact = data != null)
             if (error.isNotBlank()) InlineMessage(error, true)
         }
         data?.let { report ->
             listOf("Ventas netas" to "net_sales_cents", "Costo de ventas" to "cogs_cents", "Utilidad bruta" to "gross_profit_cents",
                 "Gastos de caja" to "petty_cash_expenses_cents", "Gastos de administración" to "administration_expenses_cents", "Pagos al personal" to "staff_payments_cents",
-                "Utilidad neta" to "net_profit_cents", "Diferencias de caja" to "cash_discrepancy_cents", "Inventario valorizado" to "inventory_valuation_cents").forEach { (title, key) ->
-                report.long(key)?.let { amount -> item { Metric(title, "S/ ${formatCents(amount)}", Modifier.fillMaxWidth()) } }
+                "Utilidad neta" to "net_profit_cents", "Diferencias de caja" to "cash_discrepancy_cents", "Inventario valorizado" to "inventory_valuation_cents").forEachIndexed { index, (title, key) ->
+                report.long(key)?.let { amount -> item { Metric(title, amount, Modifier.fillMaxWidth(), index) } }
             }
         }
     }

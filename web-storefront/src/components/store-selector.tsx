@@ -1,11 +1,19 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { MapPin, Phone, Store as StoreIcon, Check } from "lucide-react";
+import {
+  MapPin,
+  Phone,
+  Store as StoreIcon,
+  ArrowDown,
+  ArrowUpRight,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { selectedStore } from "@/lib/storage";
 import type { Store } from "@/lib/domain";
-import { BagArt, Header, Footer, Loading, Notice, Empty } from "./ui";
+import { HeroArt } from "./hero-art";
+import { AnimatedNumber, SelectionLine, useReveal } from "./motion";
+import { Header, Footer, Loading, Notice, Empty } from "./ui";
 export function StoreSelector() {
   const [stores, setStores] = useState<Store[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
@@ -34,45 +42,55 @@ export function StoreSelector() {
       });
     return () => abort.abort();
   }, [attempt]);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const storeGrid = useReveal<HTMLDivElement>(loading);
+  const steps = useReveal<HTMLElement>();
   const previous = stores.find((s) => s.id === saved);
   return (
     <>
       <Header />
       <main>
-        <section className="container hero">
-          <div>
-            <span className="eyebrow">
-              <span /> COMPRA LOCAL, COMPRA CERCA
-            </span>
-            <h1>
-              Todo lo que necesitas.
-              <br />
-              <em>A un paso de ti.</em>
-            </h1>
-            <p className="hero-copy">
-              Elige tu sucursal, encuentra tus favoritos y deja tu pedido listo
-              para recoger.
-            </p>
-            <div className="hero-perks">
-              <span>
-                <Check size={16} /> Sin crear una cuenta
+        <div className="hero-stage">
+          <section className="container hero">
+            <div className="hero-intro">
+              <span className="eyebrow">
+                <span /> TIENDA EN LÍNEA
               </span>
-              <span>
-                <MapPin size={16} /> Recojo en tienda
-              </span>
+              <h1>
+                Tus favoritos,
+                <br />
+                <em>a un paso de ti.</em>
+              </h1>
+              <p className="hero-copy">
+                Elige tu sucursal, arma tu pedido y recógelo en tienda cuando
+                esté listo.
+              </p>
+              <div className="hero-actions">
+                <a className="button" href="#sucursales">
+                  Elegir sucursal <ArrowDown size={18} />
+                </a>
+                <a className="text-link" href="#como-comprar">
+                  Cómo comprar
+                </a>
+              </div>
             </div>
-          </div>
-          <BagArt />
-        </section>
-        <section className="stores-section">
+            <HeroArt />
+          </section>
+        </div>
+        <section className="stores-section" id="sucursales">
           <div className="container">
             <div className="section-heading">
               <div>
-                <span className="eyebrow">EMPECEMOS POR AQUÍ</span>
+                <span className="eyebrow">NUESTRAS TIENDAS</span>
                 <h2>¿En qué sucursal comprarás?</h2>
                 <p>Consulta los productos, precios y stock de tu tienda.</p>
               </div>
-              <span className="step-pill">01 / Elige tu tienda</span>
+              {!loading && !error && stores.length > 0 && (
+                <span className="step-pill">
+                  <MapPin size={15} /> <AnimatedNumber value={stores.length} />{" "}
+                  {stores.length === 1 ? "sucursal" : "sucursales"}
+                </span>
+              )}
             </div>
             {previous && (
               <div className="continue-card">
@@ -87,7 +105,7 @@ export function StoreSelector() {
               </div>
             )}
             {loading ? (
-              <Loading />
+              <Loading layout="store" />
             ) : error ? (
               <Notice error>
                 {error}{" "}
@@ -103,12 +121,23 @@ export function StoreSelector() {
                 <p>No hay sucursales disponibles en este momento.</p>
               </Empty>
             ) : (
-              <div className="store-grid">
+              <div
+                className="store-grid"
+                ref={storeGrid}
+                onPointerLeave={() => setHighlight(null)}
+              >
                 {stores.map((store, index) => (
                   <Link
                     key={store.id}
                     href={`/tienda/${store.id}`}
                     className="store-card"
+                    data-highlighted={
+                      store.id === (highlight ?? saved) || undefined
+                    }
+                    onPointerEnter={() => setHighlight(store.id)}
+                    onFocus={() => setHighlight(store.id)}
+                    onBlur={() => setHighlight(null)}
+                    aria-current={store.id === saved ? "location" : undefined}
                     onClick={() => {
                       try {
                         selectedStore(store.id);
@@ -136,10 +165,11 @@ export function StoreSelector() {
                       {store.phone || "Teléfono no disponible"}
                     </p>
                     <div className="store-card-bottom">
-                      Comprar en esta sucursal <span>Elegir</span>
+                      Comprar en esta sucursal <ArrowUpRight size={19} />
                     </div>
                   </Link>
                 ))}
+                <SelectionLine selected={highlight ?? saved ?? ""} />
               </div>
             )}
             <div className="store-note">
@@ -148,11 +178,16 @@ export function StoreSelector() {
             </div>
           </div>
         </section>
-        <section className="container how-grid">
+        <section
+          className="container how-grid"
+          ref={steps}
+          id="como-comprar"
+          aria-label="Cómo comprar"
+        >
           {[
             [
               "01",
-              "Elige cerca",
+              "Elige tu sucursal",
               "Encuentra tu sucursal y explora su catálogo.",
             ],
             [

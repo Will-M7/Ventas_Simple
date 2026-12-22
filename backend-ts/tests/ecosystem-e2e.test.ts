@@ -51,7 +51,7 @@ test(
     });
     await migrate(pool);
     await bootstrap(pool, config);
-    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 7);
+    assert.equal(await scalar(pool, 'SELECT count(*) FROM erp_ts_migrations'), 10);
     const server = createApp(config, pool).listen(0, '127.0.0.1');
     t.after(async () => {
       server.closeIdleConnections();

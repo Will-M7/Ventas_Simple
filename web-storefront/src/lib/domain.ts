@@ -17,6 +17,8 @@ export const productSchema = z.object({
   barcode: z.string().nullable(),
   name: z.string().trim().toUpperCase(),
   brand: z.string().nullable().optional(),
+  brand_name: z.string().nullish(),
+  brand_logo_url: z.string().nullish(),
   description: z.string().nullable(),
   category_id: z.string().nullable(),
   category_name: z.string().nullable(),
@@ -24,6 +26,7 @@ export const productSchema = z.object({
   available_stock: z.number().int().nonnegative(),
   in_stock: z.boolean(),
   has_image: z.boolean(),
+  image_version: z.string().nullish(),
 });
 export const orderSchema = z.object({
   id: z.string(),

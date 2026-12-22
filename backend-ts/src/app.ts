@@ -1,3 +1,4 @@
+import { publicLogos } from './routes/groups.js';
 import express, { type RequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -9,13 +10,15 @@ import { login, changePassword, verifyElevation, requireElevation, session } fro
 import {
   createGoogleVerifier,
   googleLogin,
+  googleSettings,
   recoverGooglePassword,
   linkGoogle,
   unlinkGoogle,
   type GoogleVerifier,
 } from './services/google.js';
 import { globalRoleRoutes } from './routes/global-roles.js';
-import { hasGlobalScreen, globalScreen } from './services/access.js';
+import { hasGlobalScreen, globalScreen, write } from './services/access.js';
+import { audit } from './services/ledger.js';
 import { uuid } from './utils/validation.js';
 import { authenticate, auth, type Context } from './routes/context.js';
 import { auditFeedRoutes } from './routes/audit-feed.js';
@@ -29,7 +32,7 @@ import { RateLimiter } from './middleware/public.js';
 import { structuralView, containsFinancialInput } from './services/financial-visibility.js';
 import { safeJson } from './utils/json.js';
 import { text, password } from './utils/validation.js';
-import { bad, forbidden, errorHandler, missing } from './utils/errors.js';
+import { ApiError, bad, forbidden, errorHandler, missing } from './utils/errors.js';
 function origins(value: string): string[] {
   return value
     .split(',')
@@ -49,24 +52,52 @@ function origins(value: string): string[] {
       return s;
     });
 }
-export function createApp(config: Config, pool: pg.Pool, options: { googleVerify?: GoogleVerifier } = {}) {
-  const googleVerify = options.googleVerify ?? createGoogleVerifier(config);
+export function createApp(
+  config: Config,
+  pool: pg.Pool,
+  options: { googleVerify?: GoogleVerifier; googleKeys?: import('jose').JWTVerifyGetKey } = {},
+) {
+  const googleVerify = async (token: string) => {
+    const settings = await googleSettings(pool, config);
+    if (!settings.enabled || !settings.client_id)
+      throw new ApiError(
+        503,
+        'google_not_configured',
+        settings.client_id
+          ? 'El administrador desactivó el acceso con Google.'
+          : 'Configura GOOGLE_CLIENT_ID en el servidor o en Perfil → Ajustes del sistema.',
+      );
+    const verify =
+      options.googleVerify ??
+      createGoogleVerifier(
+        {
+          ...config,
+          GOOGLE_CLIENT_ID: settings.client_id,
+          GOOGLE_ANDROID_CLIENT_ID: settings.android_client_id ?? undefined,
+        },
+        options.googleKeys,
+      );
+    return verify(token);
+  };
   const app = express(),
     c: Context = { config, pool };
   app.disable('x-powered-by');
   app.set('trust proxy', false);
   app.use(helmet());
-  const json: RequestHandler = express.json({
-    limit: '1mb',
-    strict: true,
-    verify: (_req, _res, bytes) => {
-      try {
-        safeJson(bytes.toString('utf8'));
-      } catch {
-        throw bad('JSON inválido o campos fuera de rango');
-      }
-    },
-  });
+  publicLogos(app, { pool, config });
+  const jsonParser = (limit: string): RequestHandler =>
+    express.json({
+      limit,
+      strict: true,
+      verify: (_req, _res, bytes) => {
+        try {
+          safeJson(bytes.toString('utf8'));
+        } catch {
+          throw bad('JSON inválido o campos fuera de rango');
+        }
+      },
+    });
+  const json = jsonParser('1mb');
   app.get('/health', async (_req, res) => {
     try {
       const health = await scalar(
@@ -96,6 +127,15 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
       .parse(req.body);
     res.json(await login(pool, config, input.username, input.password));
   });
+  internal.get('/auth/google/config', async (_req, res) => {
+    const settings = await googleSettings(pool, config);
+    res.set('Cache-Control', 'no-store').json({
+      googleEnabled: settings.enabled,
+      enabled: settings.enabled,
+      reason: settings.enabled ? null : settings.client_id ? 'disabled_by_admin' : 'missing_client_id',
+      client_id: settings.enabled ? settings.client_id : null,
+    });
+  });
   const googleInput = z.object({ id_token: z.string().min(1).max(16384) });
   const googleLimit = new RateLimiter(10).middleware();
   internal.post('/auth/google/login', googleLimit, json, async (req, res) => {
@@ -107,6 +147,7 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
     res.json(await recoverGooglePassword(pool, await googleVerify(input.id_token), input.new_password));
   });
   internal.use(authenticate(c));
+  internal.post('/stores/:store_id/expenses', jsonParser('12mb'));
   internal.use(json);
   internal.post('/auth/verify-elevation', new RateLimiter(10).middleware(), async (req, res) => {
     const input = z
@@ -137,7 +178,7 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
       else if (
         req.path === '/stores' ||
         /^\/stores\/[^/]+$/.test(req.path) ||
-        /^\/(products|categories)(?:\/|$)/.test(req.path)
+        /^\/(products|categories|brands)(?:\/|$)/.test(req.path)
       )
         globalScreen(a, 'sucursales');
     }
@@ -156,6 +197,37 @@ export function createApp(config: Config, pool: pg.Pool, options: { googleVerify
       }
     }
     next();
+  });
+  internal.get('/settings/google', async (req, res) => {
+    globalScreen(auth(req), 'usuarios');
+    res.set('Cache-Control', 'no-store').json(await googleSettings(pool, config));
+  });
+  internal.put('/settings/google', async (req, res) => {
+    const actor = auth(req);
+    globalScreen(actor, 'usuarios');
+    const clientId = z
+      .string()
+      .trim()
+      .max(255)
+      .regex(/^[\w.-]+\.apps\.googleusercontent\.com$/);
+    const input = z
+      .object({ enabled: z.boolean(), client_id: clientId, android_client_id: clientId.nullish() })
+      .strict()
+      .parse(req.body);
+    res.json(
+      await write(pool, actor, async (tx) => {
+        await tx.query(
+          `INSERT INTO google_auth_settings(enabled,client_id,android_client_id,updated_by)
+        VALUES($1,$2,$3,$4) ON CONFLICT(singleton) DO UPDATE SET enabled=EXCLUDED.enabled,
+        client_id=EXCLUDED.client_id,android_client_id=EXCLUDED.android_client_id,updated_by=EXCLUDED.updated_by,updated_at=now()`,
+          [input.enabled, input.client_id, input.android_client_id, actor.id],
+        );
+        await audit(tx, actor.id, null, 'settings.google', 'google_auth_settings', actor.id, {
+          enabled: input.enabled,
+        });
+        return googleSettings(tx, config);
+      }),
+    );
   });
   internal.post('/auth/change-password', async (req, res) => {
     const input = z.object({ current_password: z.string(), new_password: password }).strict().parse(req.body);

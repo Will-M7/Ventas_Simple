@@ -14,7 +14,12 @@ test("each branch keeps its own catalog, price, stock, checkout and saved cart",
       has: page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
     });
   await expect(coffee().locator(".price")).toHaveText("S/ 15.50");
-  await expect(coffee().locator(".product-brand")).toHaveText("Marca Andina");
+  await expect(coffee().locator(".brand-logo")).toHaveAttribute(
+    "alt",
+    "Marca Andina",
+  );
+  await expect(coffee()).not.toContainText("Despensa");
+  await expect(coffee()).not.toContainText("Marca Andina");
   await expect(coffee().locator(".stock")).toHaveText("8 unidades disponibles");
   await expect(
     page.getByRole("heading", { name: "ARROZ EXTRA 1 KG" }),
@@ -66,7 +71,7 @@ test("each branch keeps its own catalog, price, stock, checkout and saved cart",
     { product_id: "44444444-4444-4444-8444-000000000001", quantity: 2 },
   ]);
   await expect(
-    page.getByRole("heading", { name: "¡Gracias por elegir cerca!" }),
+    page.getByRole("heading", { name: "¡Gracias por elegir Mayis!" }),
   ).toBeVisible();
   await expect(page.locator(".confirmation")).toContainText(
     "Sucursal Miraflores",
@@ -97,7 +102,9 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
   await expect(
     page.getByRole("heading", { name: "¿En qué sucursal comprarás?" }),
   ).toBeVisible();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
+    animations: "disabled",
     path: `test-results/${testInfo.project.name}-stores.png`,
     fullPage: true,
   });
@@ -117,8 +124,9 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
     has: page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
   });
   await coffee.getByRole("button", { name: "Agregar", exact: true }).click();
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
+    animations: "disabled",
     path: `test-results/${testInfo.project.name}-catalog.png`,
     fullPage: true,
   });
@@ -167,7 +175,7 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
     .getByRole("button", { name: "Reintentar el mismo pedido" })
     .click();
   await expect(
-    page.getByRole("heading", { name: "¡Gracias por elegir cerca!" }),
+    page.getByRole("heading", { name: "¡Gracias por elegir Mayis!" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Copiar código" }),
@@ -183,7 +191,9 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
   expect(posts).toHaveLength(2);
   expect(posts[0]).toEqual(posts[1]);
   expect(posts[0].client_order_ref).toMatch(/^[\da-f-]{14}4/);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
+    animations: "disabled",
     path: `test-results/${testInfo.project.name}-confirmation.png`,
     fullPage: true,
   });
@@ -194,7 +204,12 @@ test("store isolation, stock controls, immutable retry, receipt and tracking", a
   await expect(
     page.getByRole("heading", { name: "Pendiente de pago", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.locator(".tracking-result .summary-total strong"),
+  ).toHaveText("S/ 15.50");
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
+    animations: "disabled",
     path: `test-results/${testInfo.project.name}-tracking.png`,
     fullPage: true,
   });
@@ -373,4 +388,138 @@ test("catalog loading, backend retry, friendly empty state and real branch foote
   await expect(
     page.getByRole("heading", { name: "CAFÉ DE ORIGEN 250 G" }),
   ).toBeVisible();
+});
+
+test("search matches private aliases, brand, category, barcode and main name without card labels", async ({
+  page,
+}) => {
+  await page.goto(`/tienda/${id}`);
+  const search = page.getByLabel("Buscar productos");
+  const coffee = page
+    .locator("article")
+    .filter({ hasText: "CAFÉ DE ORIGEN 250 G" });
+  for (const term of [
+    "infusión serrana",
+    "Andina",
+    "Despensa",
+    "2026121700184",
+    "Café",
+  ]) {
+    const response = page.waitForResponse(
+      (r) => new URL(r.url()).searchParams.get("q") === term,
+    );
+    await search.fill(term);
+    const data = await (await response).json();
+    expect(
+      data.items.some(
+        (item: { name: string }) =>
+          item.name.toUpperCase() === "CAFÉ DE ORIGEN 250 G",
+      ),
+    ).toBe(true);
+    await expect(page.locator("body")).not.toContainText(/infusión serrana/i);
+    expect(JSON.stringify(data)).not.toMatch(
+      /search_aliases|infusión serrana/i,
+    );
+    await expect(coffee).toBeVisible();
+    await expect(coffee).not.toContainText(
+      /infusión serrana|Despensa|Marca Andina/i,
+    );
+  }
+  const logo = coffee.locator(".brand-logo");
+  await expect(logo).toHaveCSS("object-fit", "contain");
+  await expect(logo).toHaveCSS("top", "10px");
+  await expect
+    .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+});
+
+test("Mayis artwork, reduced motion and exact rapid cart updates", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator(".store-card")).toHaveCount(2);
+  for (const selector of [".brand-icon img", ".hero-object img"]) {
+    const img = page.locator(selector).first();
+    await expect
+      .poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(img).toHaveCSS("animation-name", "none");
+  }
+  await expect(page.locator(".store-card").first()).toHaveCSS("opacity", "1");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await page.screenshot({
+    animations: "disabled",
+    path: `test-results/${testInfo.project.name}-mayis.png`,
+    fullPage: true,
+  });
+  await page
+    .getByRole("link", { name: "Elegir sucursal", exact: true })
+    .click();
+  await expect(page).toHaveURL(/#sucursales$/);
+  await page.locator(".store-card").first().click();
+  await page.getByRole("button", { name: "Despensa" }).click();
+  await expect(page.locator(".categories .selected")).toHaveText("Despensa");
+  await page
+    .getByRole("button", { name: "Agregar", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /Mi carrito/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCSS("transform", "none");
+  const more = dialog.getByRole("button", { name: /Agregar una unidad/ });
+  await more.click();
+  await more.click();
+  await expect(dialog.locator(".summary-total strong")).toHaveText("S/ 46.50");
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+});
+
+test("motion follows the pointer, scroll and an interrupted subtotal update", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const hero = page.locator(".hero-object img");
+  await expect(hero).toHaveCSS("animation-name", "float");
+  await expect(page.locator(".store-card").first()).toBeVisible();
+  if (testInfo.project.name === "desktop") {
+    await page.locator(".hero-intro").hover();
+    await expect
+      .poll(() =>
+        page
+          .locator(".hero-scene")
+          .evaluate((el) =>
+            Number(getComputedStyle(el).getPropertyValue("--x")),
+          ),
+      )
+      .toBeLessThan(-0.1);
+  }
+  await page
+    .getByRole("link", { name: "Elegir sucursal", exact: true })
+    .click();
+  await expect(page.locator("header")).toHaveClass(/is-scrolled/);
+  await expect(page.locator(".store-card").first()).toHaveClass(/revealed/);
+  await page.locator(".store-card").first().click();
+  await page
+    .getByRole("button", { name: "Agregar", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /Mi carrito/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCSS("transform", "none");
+  const total = dialog.locator(".summary-total strong");
+  await expect(total).toHaveText("S/ 15.50");
+  await dialog.getByRole("button", { name: /Agregar una unidad/ }).click();
+  await dialog.getByRole("button", { name: /Agregar una unidad/ }).click();
+  await dialog.getByRole("button", { name: /Quitar una unidad/ }).click();
+  await expect(total).toHaveText("S/ 31.00");
+  await expect(total.getByRole("group")).toHaveAccessibleName("S/ 31.00");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(dialog).toHaveCSS("transition-duration", "0s");
 });

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -24,35 +26,34 @@ internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnSco
 }
 
 @Composable
-internal fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
-    Panel(modifier) {
+internal fun Metric(label: String, value: Long?, modifier: Modifier = Modifier, index: Int = 0) {
+    Panel(modifier.enter(index)) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(value, style = MaterialTheme.typography.headlineSmall)
+        if (value != null) StoreNumber(value, style = MaterialTheme.typography.headlineSmall, countIn = true)
+        else Text("No disponible", style = MaterialTheme.typography.titleMedium)
     }
 }
 
 @Composable
-internal fun StateLabel(text: String, error: Boolean = false, success: Boolean = false) {
-    Surface(
-        color =
-            if (error) MaterialTheme.colorScheme.errorContainer
-            else if (success) androidx.compose.ui.graphics.Color(0xFFE1EFE5)
-            else MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.small,
-    ) {
-        Text(
-            text,
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color =
-                if (error) MaterialTheme.colorScheme.onErrorContainer
-                else if (success) androidx.compose.ui.graphics.Color(0xFF245C36)
-                else MaterialTheme.colorScheme.onSurface,
-        )
+internal fun StateLabel(text: String, error: Boolean = false, success: Boolean = false, warning: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface == Mayis.Dark.surface
+    val (background, foreground) = when {
+        error -> colors.errorContainer to colors.onErrorContainer
+        success -> if (dark) Color(0xFF18372C) to Color(0xFFA6DCC6) else Mayis.SuccessBg to Mayis.Success
+        warning -> if (dark) Color(0xFF382D18) to Color(0xFFE8C885) else Mayis.WarningBg to Mayis.Warning
+        else -> colors.surfaceContainerHigh to colors.onSurface
+    }
+    Surface(color = background, contentColor = foreground, shape = MaterialTheme.shapes.small) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (success && !error) SuccessMark()
+            Text(text, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 

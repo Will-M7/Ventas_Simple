@@ -21,7 +21,7 @@ class TicketFormatterTest {
             assertTrue(lines.any { it.text.endsWith("S/ 24.99") })
             assertTrue(lines.any { it.text.endsWith("S/ 10.00") })
             assertTrue(lines.any { it.text == "B001-000001" })
-            assertTrue(lines.any { it.text.contains("02/12/2026 23:59:59") })
+            assertTrue(lines.any { it.text.contains(DateTimeParser.display(receipt().createdAt, includeSeconds = true)) })
             assertTrue(lines.any { it.text.contains("Piña") })
             assertTrue(lines.none { it.text.contains("MIXTO") })
         }
